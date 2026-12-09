@@ -1,0 +1,4 @@
+9b88da51d49ccd3af73abb67950d2bcd7acdd970e098e7fc1a4f5dd53fb9d857  libexec/msgate-linux-amd64
+26efbba3e6eaf9cc694ee06922e7db141f6e42b64bfe9b5a7b475f6610d0f01c  libexec/msgate-linux-arm64
+8a6c5eb08750bd4f702f537440ad69d50fc29673327f3e29b9a7fd590d9b1a66  libexec/msgate-darwin-amd64
+d98643931ba84da2901aae73f0b7966303d78308445cd6e80ab79fb2a5bf2a4b  libexec/msgate-darwin-arm64
