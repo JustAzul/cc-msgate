@@ -289,10 +289,7 @@ func TestCallWithNoFallbackRunsOnceAndRecordsNoAttempts(t *testing.T) {
 func TestBackgroundJobFollowsTheChain(t *testing.T) {
 	s := chainSandbox(t).set("FAKECODEX_FAIL_STDERR", usageLimitText)
 
-	r := s.run("exec", "--background", "--run-id", "c8", "--fallback", "provider=claude", "q")
-	if r.code != 0 {
-		t.Fatalf("exit %d stderr %s", r.code, r.stderr)
-	}
+	admitJob(t, s, "c8", "--fallback", "provider=claude", "q")
 	state := waitForState(t, s, "c8", "terminal", func(m map[string]any) bool { return m["state"] == "done" || m["state"] == "failed" })
 
 	if state["state"] != "done" || !reflect.DeepEqual(actionsOf(attemptsOf(t, state)), []any{"fallback", "done"}) {
@@ -303,10 +300,7 @@ func TestBackgroundJobFollowsTheChain(t *testing.T) {
 func TestCancelDuringAWaitEndsTheRunCancelled(t *testing.T) {
 	s := chainSandbox(t).set("FAKECODEX_FAIL_STDERR", resetText).set("MSGATE_TEST_RETRY_WAIT_DIVISOR", "1")
 
-	r := s.run("exec", "--background", "--run-id", "c9", "--fallback", "provider=codex,model=gpt-b", "q")
-	if r.code != 0 {
-		t.Fatalf("exit %d stderr %s", r.code, r.stderr)
-	}
+	admitJob(t, s, "c9", "--fallback", "provider=codex,model=gpt-b", "q")
 	waitForState(t, s, "c9", "a retry wait", func(m map[string]any) bool { return len(attemptsOf(t, m)) == 1 })
 	start := time.Now()
 
