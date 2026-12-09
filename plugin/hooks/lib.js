@@ -2,6 +2,8 @@
 // call that reaches Claude Code lives in register.js, so these functions can be
 // read and tested on their own.
 
+import { CHAIN_SHAPE, fallbackFlags, isChain } from './fallback.js'
+
 export const POLL_MS = 15000
 export const NOTICE_OUTPUT_BYTES = 8192
 export const RESULT_OUTPUT_BYTES = 65536
@@ -65,14 +67,33 @@ export function turnCommand(bin, sessionId, input, source) {
   }
   argv.push('--background', '--json', '--source', source, '--session-id', sessionId)
   if (source === JOB_SOURCE) argv.push('--agent-feedback')
+  const settings = settingFlags(args)
+  if (settings.error) return settings
+  const chain = chainFlags(args.fallback, isContinuation)
+  if (chain.error) return chain
+  argv.push(...settings.flags, ...chain.flags, '-')
+  return { argv, stdin: args.prompt, isContinuation }
+}
+
+// settingFlags are the flags of the settings a run names, each one text.
+function settingFlags(args) {
+  const flags = []
   for (const name of OPTIONAL_FLAGS) {
     const value = args[name]
     if (value === undefined || value === null || value === '') continue
     if (typeof value !== 'string') return fail(name + ' must be a string')
-    argv.push('--' + name, value)
+    flags.push('--' + name, value)
   }
-  argv.push('-')
-  return { argv, stdin: args.prompt, isContinuation }
+  return { flags }
+}
+
+// chainFlags are the --fallback flags of a run's chain. A conversation continues
+// only on its own provider, so a chain is for a new one.
+function chainFlags(fallback, isContinuation) {
+  if (fallback === undefined || fallback === null) return { flags: [] }
+  if (isContinuation) return fail('fallback is for a new conversation: a conversation continues only on its own provider')
+  if (!isChain(fallback)) return fail('fallback must be ' + CHAIN_SHAPE)
+  return { flags: fallbackFlags(fallback) }
 }
 
 // jobsCommand maps one `jobs` tool call to the msgate command that answers it.

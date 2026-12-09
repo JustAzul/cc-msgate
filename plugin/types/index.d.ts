@@ -41,6 +41,24 @@ export type MsgateCompleteMeta = {
  */
 export type MsgateHarness = 'full' | 'lean' | 'bare'
 
+/**
+ * One candidate of a fallback chain. Each becomes one
+ * `--fallback provider=<name>[,model=<id>][,effort=<level>]` flag, so no value
+ * holds a `,` or a `=`, and a candidate has no other key.
+ */
+export type MsgateFallbackCandidate = {
+  provider: string
+  model?: string
+  effort?: string
+}
+
+/**
+ * The candidates the engine tries, in order, after the first provider of a new
+ * conversation: on quota, rate-limit or login failures it moves to the next one;
+ * other failures are retried on the same one. Non-empty.
+ */
+export type MsgateFallbackChain = MsgateFallbackCandidate[]
+
 /** What a plugin backs one of its agent types with; see `backType`. */
 export type MsgateBackedType = {
   command: 'exec' | 'review' | 'follow'
@@ -53,6 +71,10 @@ export type MsgateBackedType = {
    * `follow` type none; a follow-up leaves the level to its conversation.
    */
   harness?: MsgateHarness
+  /** The provider of the type's first turns; left out, the engine's default. Not on a `follow` type. */
+  provider?: string
+  /** The candidates after `provider`; not on a `follow` type. */
+  fallback?: MsgateFallbackChain
   /** The purpose the type's runs are recorded with; left out, the type's own name. */
   purpose?: string
   /** Whether the type's agents follow the run in several steps; see `backType`. */
@@ -64,8 +86,9 @@ export type MsgateBackedType = {
  * needs the `free` prompt mode, `review` the `review-target` one and `follow` the
  * `run-id` one; `model`, `effort` and `sandbox` are the settings the engine runs
  * the type's agents with, and a `follow` type needs none; `harness` is not
- * `bare` on a review type and not given on a `follow` type; `purpose` is
- * non-empty text and `stepped` a boolean.
+ * `bare` on a review type and not given on a `follow` type; `provider` is
+ * non-empty text and `fallback` a chain, neither on a `follow` type; `purpose`
+ * is non-empty text and `stepped` a boolean.
  */
 export type MsgateBackTypeArgs = MsgateBackedType & { type: string }
 
@@ -82,6 +105,8 @@ export type MsgateRunArgs = {
   /** Left out, the CLI's default and the conversation's stored level apply. */
   harness?: MsgateHarness
   cwd?: string
+  /** Only for a new conversation: one continued stays on its own provider. */
+  fallback?: MsgateFallbackChain
 }
 
 export type MsgateRunResult = {

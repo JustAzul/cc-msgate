@@ -12,8 +12,10 @@ change, answers the agent rows that other plugins back with runs, and serves
 runs and model-call recording to those plugins through one interface,
 `$.msgate`.
 
-Codex is the first provider. The provider interface is built so Claude Code
-can follow without changing the commands, the run layout or the telemetry.
+The providers are Codex and Claude Code. Claude Code runs headless (`claude -p`)
+for `exec` and `review` and keeps no session, so a conversation continues only
+on Codex. A call can name a chain of providers to fall back on (see
+[Fallback across providers](#fallback-across-providers)).
 
 The repository is `cc-msgate`; the Claude Code plugin, the command line, the
 interface and the state directory are all called `msgate`.
@@ -50,6 +52,7 @@ CLI itself.
 - [Quick start](#quick-start)
 - [Conversations and jobs](#conversations-and-jobs)
 - [Purposes and settings](#purposes-and-settings)
+- [Fallback across providers](#fallback-across-providers)
 - [Telemetry](#telemetry)
 - [Cost](#cost)
 - [Provider health](#provider-health)
@@ -429,6 +432,121 @@ msgate send "$run" --harness bare "Now answer in one word."
   passed after `--` is refused with exit 2, like the other reserved flags. At
   `full` the level sets nothing, so nothing is refused for it.
 
+## Fallback across providers
+
+`exec` and `review` take a chain of providers to fall back on. The primary is
+what the call names already (`--provider`, `--model`, `--effort`); each
+fallback is one `--fallback`, repeatable, tried in order:
+
+```sh
+msgate exec --provider codex --fallback provider=claude,model=claude-opus-5-5,effort=medium \
+  --timeout 900 --prompt-file brief.md
+msgate review --base main --fallback provider=claude
+```
+
+`--fallback provider=<name>[,model=<id>][,effort=<level>]` takes those three
+keys, each at most once; `provider` is required, and a model or effort left out
+is the provider's default. The sandbox, harness level, timeout, purpose and
+attrs are the call's and apply to every candidate. Every candidate is checked
+before the call is admitted, like the primary: an unknown provider, or one that
+cannot run the command, sandbox, review target or harness level, exits 2 naming
+the candidate, and so does a call that passes native flags after `--` with a
+fallback to another provider. `--dry-run` prints each candidate's plan under
+`fallback`. A call with no `--fallback` runs as it always has: one attempt, no
+retry.
+
+Each failed attempt is classified by its provider from the error text:
+
+| Failure | What the engine does |
+|---|---|
+| `quota`, `rate-limit`, `auth` | next candidate at once |
+| provider binary missing | next candidate at once |
+| `invalid` (unknown model, refused request) | fails the call |
+| `other` (network, 5xx, crash) | same candidate again |
+| the call's `--timeout` | fails the call |
+| cancel or signal | ends the call, cancelled |
+
+- **The last candidate failing on quota, rate-limit or login fails the call.**
+  Its error excerpt names every candidate tried and why, for example
+  `codex/gpt-a: quota; claude: rate-limit — <the last error>`, and it exits with
+  the last attempt's code.
+- **A transient failure is retried on the same candidate**, up to 10 attempts in
+  all, waiting 5, 15, 30, 60, 120, 240, 480, 960 and 1920 seconds before
+  attempts 2 to 10. Then the call fails: a transient failure never moves to the
+  next candidate. The waits add up to 3,830 seconds, and only `--timeout` bounds
+  them: a retry whose wait would end past the deadline is not made, and the
+  attempt says so.
+- **A candidate the health cache holds down is skipped without an attempt:** a
+  mark that has not reached its reset, or an entry younger than its time to live
+  (see [Provider health](#provider-health)), with reason `quota-exhausted`,
+  `rate-limited`, `not-logged-in` or `not-installed`. A fallback whose binary is
+  missing is skipped too. A call that tries no candidate exits 69 with
+  `sdk_status` `unavailable`, starting nothing.
+- **A quota, rate-limit or login failure marks its provider down as the attempt
+  ends**, so a later candidate of the same provider is skipped: the limit is the
+  account's.
+- **`send` takes no `--fallback`.** A conversation continues on its own provider.
+  When a call moves to a later candidate, its conversation moves with it, with
+  that candidate's model and effort as defaults, so `send` continues where the
+  answer came from; a conversation that ended on `claude` is not resumable and
+  `send` exits 6.
+
+A run of a call with a chain records:
+- in `state.json` (and `status`), `provider`, the candidate running or that ran
+  last, and `attempts`, written as each attempt ends;
+- in its telemetry record, the provider, model and effort of the candidate that
+  ran last, `attempts` and `fallback_reason` (the reason the call left its
+  primary, such as `codex: rate-limit`). `runs` and `stats` count the run under
+  that provider, and its usage is the last attempt's.
+
+One attempt is `{provider, model, effort, attempt, started_at, duration_ms,
+exit_code, class, action, wait_s, note, error_excerpt}`. `action` is `done`,
+`retry`, `fallback`, `skip` or `stop`; `class` is a failure class (`quota`,
+`rate-limit`, `auth`, `invalid`, `other`), or `timeout`, `cancelled`, `missing`
+or `unavailable` (a skip), and empty on a success; `wait_s` is the wait before
+the next attempt of a retry, and `note` says why the engine stopped or skipped.
+`status` prints the provider and one line per attempt:
+
+```
+provider: claude
+attempt 1: codex/gpt-a #1: fallback (rate-limit)
+attempt 2: claude/claude-opus-5-5 #1: retry (other), wait 5s
+attempt 3: claude/claude-opus-5-5 #2: done
+```
+
+A run of a call with no chain records neither field, nor `provider` in its
+state.
+
+### The `claude` provider
+
+`--provider claude` runs Claude Code headless for `exec` and `review`:
+
+- `claude -p --output-format stream-json --verbose`, with `--model` and
+  `--effort` when given, the prompt on standard input, `--settings
+  '{"disableAllHooks": true}'`, `--setting-sources user` (a reviewed tree's
+  project settings cannot widen the rules), `--strict-mcp-config` and
+  `--no-session-persistence`; `AGENT_REVIEW_FALLBACK_CHILD=1` and
+  `AUTO_REFLECTION_LOCK=1` are set in its environment.
+- **`read-only`:** the tools Read, Grep, Glob and Bash, Bash allowed only for
+  read-only git commands, with `gh`, `git difftool` and output-writing options
+  denied, under `--permission-mode dontAsk`, so anything else is refused.
+- **`workspace-write`:** Edit and Write added, under `--permission-mode
+  acceptEdits`.
+- **These are permission rules, not an operating-system sandbox** like Codex's:
+  allow rules in your own user settings still apply.
+- **`review`** writes a prompt from the target (`--uncommitted`, `--base`,
+  `--commit`) and the model reads the diff itself with git.
+- **Harness level `full` only:** `--harness lean` or `bare` exits 2, and so does
+  a chain with a `claude` candidate on a call at those levels.
+- **Output:** the final `result` event is the output file; its usage is the
+  run's usage. A result marked as an error fails the run even when `claude`
+  exits 0.
+- **No session is kept**, so `send` refuses a conversation that ended on
+  `claude` (exit 6).
+- **Health** is the `anthropic` entry of `msgate providers`: the status page,
+  and the marks a failed `claude` run or the plugin writes. `claude` has no
+  entry of its own.
+
 ## Telemetry
 
 Each run appends one record to `telemetry/YYYY-MM.jsonl` under the home, one
@@ -443,6 +561,8 @@ A record carries:
 - source, session id, cwd;
 - exit code, outcome, duration, timeout;
 - output path and size, error excerpt, token usage;
+- for a call with a fallback chain, `attempts` and `fallback_reason` (see
+  [Fallback across providers](#fallback-across-providers));
 - an `attrs` object for anything else.
 
 A resumed turn (`send`) records its own usage. Codex reports the thread's
@@ -1104,7 +1224,7 @@ Makes a model completion for the caller and records it, so its cost shows in
   that reaches the interface's own body because no hook answered it throws
   `msgate:unserved`.
 
-### `backType({ type, command, promptMode, model?, effort?, sandbox?, harness?, purpose?, stepped? })`
+### `backType({ type, command, promptMode, model?, effort?, sandbox?, harness?, provider?, fallback?, purpose?, stepped? })`
 
 Marks the caller's agent type `<caller>:<type>` as backed, so the engine answers
 its rows (see [Rows the engine answers](#rows-the-engine-answers)). It resolves
@@ -1124,6 +1244,14 @@ full type takes the caller's name.
 - `harness` is an optional [harness level](#harness-levels), `full`, `lean` or
   `bare`, that the type's runs carry, recorded as the conversation's default. A
   `follow` type takes none, and a `review` type cannot be `bare`.
+- `provider` is optional non-empty text, the provider of the type's runs
+  (`--provider`); left out, the engine's default.
+- `fallback` is an optional non-empty array of `{ provider, model?, effort? }`,
+  the type's [fallback chain](#fallback-across-providers): the first turn of a
+  row carries one `--fallback` per entry, in order, and a follow-up continues on
+  the conversation's own provider. An entry has no other key, and no value
+  holds a `,` or a `=`. A `follow` type takes neither `provider` nor
+  `fallback`.
 - `purpose` is optional non-empty text: the purpose the type's runs are
   recorded with (`--purpose`), the type's own name when it is left out. It sets
   nothing else, as for any purpose.
@@ -1132,12 +1260,12 @@ full type takes the caller's name.
   followed in one step.
 - Anything else is refused with `msgate:backType:<field>`, naming the field
   (`type`, `command`, `promptMode`, `model`, `effort`, `sandbox`, `harness`,
-  `purpose` or `stepped`).
+  `provider`, `fallback`, `purpose` or `stepped`).
 - The backed types live in the engine's session state, keyed by full type, so an
   engine reload keeps them. A later call for the same type replaces its data.
   A plugin calls `backType` at every session start.
 
-### `run({ prompt, conversation_id?, purpose?, provider?, model?, effort?, sandbox?, harness?, cwd? })`
+### `run({ prompt, conversation_id?, purpose?, provider?, model?, effort?, sandbox?, harness?, cwd?, fallback? })`
 
 Admits a job like the `run` tool and resolves
 `{ conversation_id, run_id, continued }`. As in the tool, `conversation_id` in
@@ -1146,7 +1274,11 @@ the call may be a Codex thread id that msgate did not start. The run's source is
 delivery-queue entry: the caller reads the result with `jobs`. `harness` is a
 [harness level](#harness-levels): it sets the default of a new conversation, and
 on a continued one it applies to that turn only. Left out, the stored level
-applies.
+applies. `fallback` is a [fallback chain](#fallback-across-providers), shaped
+as in `backType`, for a new conversation only: with a `conversation_id` it is
+refused as `msgate:run:fallback is for a new conversation…`, and a malformed
+one as `msgate:run:fallback must be…`. The `run` tool Claude calls takes no
+`fallback`.
 
 ### `jobs({ action, run_id? })`
 
@@ -1289,8 +1421,9 @@ No `AGENTCLI_*` variable is read.
 | 3 | conversation busy, or `result` on an unfinished run |
 | 4 | run or conversation not found; for `send`, an id that names no conversation, run or provider session |
 | 5 | `wait` reached its own `--timeout` (the run keeps going), or `result --report` on an unfinished run |
-| 6 | conversation not resumable yet |
+| 6 | conversation not resumable yet, or ended on a provider that keeps no session (`claude`) |
 | 7 | `prices refresh` could not get the price list (the cache is kept) |
+| 69 | a call with a fallback chain whose every candidate was skipped as unavailable; `sdk_status` is `unavailable` |
 | 70 | internal error, a job whose worker never started, or a `complete` answer that cannot be read or printed |
 | 124 | the run or the `complete` call hit `--timeout` |
 | 125 | the run was lost (its worker died) |

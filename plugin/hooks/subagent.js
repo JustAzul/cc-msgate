@@ -3,6 +3,7 @@
 // never by a Claude model. Nothing here touches the mods API, so these functions can be read and
 // tested on their own.
 
+import { fallbackFlags } from './fallback.js'
 import { RESULT_OUTPUT_BYTES, cutBytes, isTerminal, resultNote } from './lib.js'
 import { formatCost, formatLowerBound } from './prices.js'
 
@@ -71,17 +72,18 @@ function jobFlags(sessionId) {
 
 // admissionFlags are the flags of the first turn of a row: the purpose the type
 // is backed with, or its own name when it has none, and the settings it is backed
-// with, recorded as coming from a profile. A setting the type does not name is
-// left to the provider. An effort the Agent call asked for takes the place of the
+// with, recorded as coming from a profile, then its fallback chain. A setting the
+// type does not name is left to the provider. An effort the Agent call asked for takes the place of the
 // type's, and is recorded as coming from a flag.
 function admissionFlags(name, sessionId, backed, effort) {
   const flagsOf = (setting) => {
     if (setting === 'effort' && effort !== undefined) return ['--effort', effort, '--effort-source', 'flag']
     return backed[setting] === undefined ? [] : ['--' + setting, backed[setting]]
   }
-  const settings = ['model', 'effort', 'sandbox', 'harness'].flatMap(flagsOf)
+  const settings = ['model', 'effort', 'sandbox', 'harness', 'provider'].flatMap(flagsOf)
+  const chain = backed.fallback === undefined ? [] : fallbackFlags(backed.fallback)
   const [background, json, ...rest] = jobFlags(sessionId)
-  return [background, json, '--purpose', backed.purpose ?? name, ...rest, '--settings-source', 'profile', ...settings]
+  return [background, json, '--purpose', backed.purpose ?? name, ...rest, '--settings-source', 'profile', ...settings, ...chain]
 }
 
 // reviewFlags reads a code-review prompt as exactly one review target.

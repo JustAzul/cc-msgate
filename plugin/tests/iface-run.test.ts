@@ -70,7 +70,21 @@ for (const [name, args, command, tail] of HARNESS_CASES) {
   })
 }
 
+test('run with a fallback chain starts a conversation with one --fallback per candidate, in order', async ($, on) => {
+  const w = world(on)
+  w.respond = () => ok(JSON.stringify(ADMITTED))
+
+  await msgateAs(w).run({ prompt: 'q', provider: 'codex', fallback: [{ provider: 'claude', model: 'claude-opus-5-5' }, { provider: 'codex', effort: 'low' }] })
+
+  expect(w.runs[0]!.argv.slice(1)).toEqual([
+    'exec', '--background', '--json', '--source', 'plugin:p2', '--session-id', SESSION,
+    '--provider', 'codex', '--fallback', 'provider=claude,model=claude-opus-5-5', '--fallback', 'provider=codex,effort=low', '-',
+  ])
+})
+
 const REFUSED: [string, any, (argv: string[]) => any, string][] = [
+  ['a fallback with a conversation', { prompt: 'q', conversation_id: 'conv-1', fallback: [{ provider: 'claude' }] }, () => ok('{}'), 'msgate:run:fallback is for a new conversation'],
+  ['a fallback that is not a list of candidates', { prompt: 'q', fallback: [{ model: 'm' }] }, () => ok('{}'), 'msgate:run:fallback must be'],
   ['an empty prompt', { prompt: '  ' }, () => ok('{}'), 'msgate:run:prompt is required and must be a non-empty string'],
   ['no arguments', undefined, () => ok('{}'), 'msgate:run:prompt is required and must be a non-empty string'],
   ['a conversation id that could read as a flag', { prompt: 'q', conversation_id: '--json' }, () => ok('{}'), 'msgate:run:conversation_id must be an id'],

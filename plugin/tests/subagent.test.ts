@@ -522,6 +522,39 @@ test('the first turn of a type backed with a harness carries it after the settin
   expect(w.runs[0]!.argv.slice(1)).toEqual(['send', 'conv-1', ...JOB_FLAGS, '-'])
 })
 
+test('the first turn of a type backed with a provider and a fallback chain carries them, and a follow-up leaves them to the conversation', async ($, on) => {
+  const fallback = [{ provider: 'claude', model: 'claude-opus-5-5', effort: 'high' }, { provider: 'codex' }]
+  const w = world(on, { backed: { 'p2:scratch': { command: 'exec', promptMode: 'free', sandbox: 'read-only', provider: 'codex', fallback } } })
+  w.respond = codex('done')
+  subagent(w, 'ag-1', 'p2:scratch', [{ role: 'user', text: 'q' }])
+  await $.session.start(START)
+  await step($, 'ag-1')
+
+  expect(w.runs[0]!.argv.slice(1)).toEqual(['exec', ...ADMISSION('scratch'), '--sandbox', 'read-only', '--provider', 'codex',
+    '--fallback', 'provider=claude,model=claude-opus-5-5,effort=high', '--fallback', 'provider=codex', '-'])
+
+  w.messages['ag-1'] = [
+    { role: 'user', text: 'q' },
+    { role: 'assistant', text: 'done' },
+    { role: 'user', text: 'and then?' },
+  ]
+  w.runs.length = 0
+  await step($, 'ag-1', { turnId: 'turn-2' })
+
+  expect(w.runs[0]!.argv.slice(1)).toEqual(['send', 'conv-1', ...JOB_FLAGS, '-'])
+})
+
+test('a review type backed with a fallback chain carries it on its review', async ($, on) => {
+  const w = world(on, { backed: { 'p2:code-review': { command: 'review', promptMode: 'review-target', fallback: [{ provider: 'claude' }] } } })
+  w.respond = codex('[P2] auth.go:12 token not checked')
+  subagent(w, 'ag-1', 'p2:code-review', [{ role: 'user', text: 'uncommitted' }])
+  await $.session.start(START)
+
+  await step($, 'ag-1')
+
+  expect(w.runs[0]!.argv.slice(1)).toEqual(['review', '--uncommitted', ...ADMISSION('code-review'), '--fallback', 'provider=claude'])
+})
+
 test('a review type backed with a harness carries it on its review', async ($, on) => {
   const w = world(on, { backed: { 'p2:code-review': { command: 'review', promptMode: 'review-target', harness: 'lean' } } })
   w.respond = codex('[P2] auth.go:12 token not checked')

@@ -36,8 +36,10 @@ candidate.
   fallback to another provider is a usage error.
 
 The mod: `backType` takes `provider` and `fallback` (an array of
-`{ provider, model?, effort? }`), and `run` takes `fallback` too. The mod turns
-each entry into one `--fallback` flag.
+`{ provider, model?, effort? }`), and `run` takes `fallback` for a new
+conversation (with a `conversation_id` it is refused). The mod turns each entry
+into one `--fallback` flag, so no value may hold a `,` or a `=`. A `follow` type
+takes neither.
 
 ### Policy
 

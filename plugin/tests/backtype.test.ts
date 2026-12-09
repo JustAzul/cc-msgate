@@ -77,7 +77,31 @@ test('a harness the call names is stored with the type, bare on an exec type and
   })
 })
 
+test('a provider and a fallback chain the call names are stored with the type, in order', async ($, on) => {
+  const w = world(on, { backed: {} })
+  await $.session.start(START)
+  const fallback = [{ provider: 'claude', model: 'claude-opus-5-5', effort: 'high' }, { provider: 'codex' }]
+
+  await msgateAs(w, 'msgate-agents').backType({ ...SECOND_OPINION, provider: 'codex', fallback })
+
+  expect(registry(w)).toEqual({
+    'msgate-agents:second-opinion': { ...SECOND_OPINION_DATA, provider: 'codex', fallback },
+  })
+})
+
+const SECOND_OPINION_DATA = { command: 'exec', promptMode: 'free', model: 'gpt-6.1-sol', effort: 'high', sandbox: 'read-only' }
+
 const REFUSALS: [string, Record<string, unknown>, string][] = [
+  ['an empty provider', { ...SECOND_OPINION, provider: '' }, 'provider'],
+  ['a provider that is not text', { ...SECOND_OPINION, provider: 1 }, 'provider'],
+  ['a provider on a follow type', { type: 'run', command: 'follow', promptMode: 'run-id', provider: 'codex' }, 'provider'],
+  ['a fallback that is not a list', { ...SECOND_OPINION, fallback: { provider: 'claude' } }, 'fallback'],
+  ['an empty fallback list', { ...SECOND_OPINION, fallback: [] }, 'fallback'],
+  ['a fallback entry with no provider', { ...SECOND_OPINION, fallback: [{ model: 'm' }] }, 'fallback'],
+  ['a fallback entry whose model is not text', { ...SECOND_OPINION, fallback: [{ provider: 'claude', model: 5 }] }, 'fallback'],
+  ['a fallback entry with an unknown key', { ...SECOND_OPINION, fallback: [{ provider: 'claude', sandbox: 'read-only' }] }, 'fallback'],
+  ['a fallback entry holding a comma', { ...SECOND_OPINION, fallback: [{ provider: 'claude', model: 'a,b' }] }, 'fallback'],
+  ['a fallback on a follow type', { type: 'run', command: 'follow', promptMode: 'run-id', fallback: [{ provider: 'claude' }] }, 'fallback'],
   ['a type with a space and capitals', { ...SECOND_OPINION, type: 'Bad Type' }, 'type'],
   ['an empty type', { ...SECOND_OPINION, type: '' }, 'type'],
   ['a type starting with a dash', { ...SECOND_OPINION, type: '-x' }, 'type'],

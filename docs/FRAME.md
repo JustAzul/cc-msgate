@@ -24,7 +24,8 @@ package boundaries so no slice invents its own version.
 | `internal/cli` | argument parsing, command registry, exit codes, stdout/stderr contract |
 | `internal/provider` | the `Provider` interface, capability types, provider registry |
 | `internal/provider/codex` | the Codex adapter: plan building and event parsing |
-| `internal/runner` | plan → spawn → stream-parse → finalize, for foreground and worker modes |
+| `internal/provider/claude` | the Claude Code adapter (`claude -p`): plan building, stream-json parsing, failure classes, the Anthropic status-page check |
+| `internal/runner` | plan → spawn → stream-parse → finalize, for foreground and worker modes; the fallback chain and its retry policy (`chain.go`, `policy.go`) |
 | `internal/store` | home resolution, run directories, conversations, state files, locks |
 | `internal/telemetry` | record types (`run`, `annotation`, `model_call`), append, fold, `runs` export, `stats`, the ETA estimate |
 | `internal/prices` | the price cache, price-list parsing, wanted models, run and model-call cost, the implicit-cache flag |
@@ -32,6 +33,7 @@ package boundaries so no slice invents its own version.
 | `internal/link` | launcher resolution and writing |
 | `internal/version` | build metadata |
 | `internal/testutil/fakecodex` | the fake provider binary used by tests (a `main` package) |
+| `internal/testutil/fakeclaude` | the fake `claude` binary used by tests (a `main` package) |
 | `test/e2e` | black-box tests against the built `agentcli` binary |
 | `tools/import-legacy` | the legacy telemetry import program (FR37) |
 | `plugin/` | plugin content copied into `dist`: skill, mod (including the progress summarizer), commands, hooks |
@@ -46,7 +48,8 @@ command table. No slice edits a shared dispatch switch.
 
 One file, `internal/cli/exitcodes.go`, holds the SDK codes from FR5:
 `2` usage · `3` conversation busy · `4` not found · `5` wait timed out ·
-`6` not resumable · `7` price list unavailable · `70` internal · `124` timeout · `125` lost ·
+`6` not resumable · `7` price list unavailable · `69` every candidate of a
+fallback chain unavailable · `70` internal · `124` timeout · `125` lost ·
 `127` provider missing · `130` cancelled by request. Signals map to `128+n`.
 Provider exits pass through unchanged.
 
@@ -163,6 +166,10 @@ Atomic writes are a temp file in the same directory plus rename.
 }
 ```
 
+A run of a call with a fallback chain also has `provider` (the candidate
+running or that ran last) and `attempts` (one object per attempt, written as it
+ends; see [Fallback chain](#fallback-chain)); a run with no chain has neither.
+
 `provider_exit` (int or null) and `sdk_status` (string) are null until the run
 is terminal and are written at every terminal transition: finish, abort, lost
 and cancel-while-queued. Readers print what is recorded; they derive both from
@@ -170,7 +177,9 @@ and cancel-while-queued. Readers print what is recorded; they derive both from
 
 `runs/<run_id>/request.json`: the resolved request (command, provider,
 scenario, model, effort, sandbox and their `_source`s, cwd, source, session id,
-timeout, clean sentinel, material label, attrs, passthrough) plus the plan. A
+timeout, clean sentinel, material label, attrs, passthrough) plus the plan, and
+for a chain `fallback`, each candidate's provider, model, effort and plan (or
+`missing` when its binary was not found at admission). A
 run that relays a prompt through a parent session to one of its child sessions
 also has `relay`:
 `{"provider_session_id": "<child session id>", "address": "<the child's name to its parent>"}`.
@@ -283,7 +292,9 @@ its own stderr:
 ```
 
 Keys are each registered provider plus `anthropic` (Claude, checked by its
-status page alone, `MSGATE_STATUS_URL_ANTHROPIC`). `source` is `check` or
+status page alone, `MSGATE_STATUS_URL_ANTHROPIC`). The `claude` provider shares
+the `anthropic` key: it adds no key of its own, and its failure marks and the
+chain's skip check read and write `anthropic`. `source` is `check` or
 `mark`; `skipped` is omitted when empty. An available entry is stale after 5
 minutes, an unavailable one after 1 minute, except a mark whose `resets_at` is
 still in the future, which is never stale. A refresh keeps such a mark and
@@ -293,6 +304,45 @@ a provider with no entry reads as available (`checked_at` null, `source`
 `msgate providers refresh`. `providers --json` lists each entry with the same
 fields, `skipped` included when the entry has it. A file that is missing, is not
 JSON or has another `version` is an empty cache.
+
+## Fallback chain
+
+`exec` and `review` take `--fallback provider=<name>[,model=<id>][,effort=<level>]`,
+repeatable (`internal/cli/fallback.go`). Each candidate is resolved and checked
+at admission like the primary; its plan is built then, and a missing binary is
+kept as `missing` rather than refused. The worker rebuilds `Job.Fallbacks` from
+`request.json`.
+
+`runner.Run` hands the attempts to `runCandidates` (`chain.go`). With no
+fallbacks it makes one attempt, exactly as before. Otherwise, for each
+candidate in order:
+
+- skip it, recording an attempt with action `skip`, when its binary is missing
+  or `Job.Unavailable` (the health cache: a held mark or a fresh entry with
+  reason `quota-exhausted`, `rate-limited`, `not-logged-in` or `not-installed`)
+  names it;
+- swap the job's provider and plan, write `provider` to the state, and for a
+  candidate after the primary move the conversation to it (provider, defaults,
+  no session);
+- run attempts; after each, `decide` (`policy.go`) picks `done`, `retry`,
+  `fallback` or `stop` from the attempt's end (timeout, signal, missing binary,
+  failure class from `ClassifyFailure`), the attempt number, whether the
+  candidate is the last, the waits and the time left before `--timeout`;
+- a quota, rate-limit or auth attempt marks the provider down through
+  `Job.OnFailure` as it ends, so a later candidate of that provider is skipped;
+- a retry waits `Job.Waits[attempt-1]` (default 5, 15, 30, 60, 120, 240, 480,
+  960, 1920 s), divided by `Job.WaitDivisor` (only tests set it, through
+  `MSGATE_TEST_RETRY_WAIT_DIVISOR`; the record keeps the nominal wait). A
+  signal during the wait ends the run cancelled.
+
+A call that tried no candidate finishes `failed`, exit 69, `sdk_status`
+`unavailable`. A call whose last candidate fails gets an `error_excerpt` naming
+each candidate and why. The telemetry record takes `provider`, `model` and
+`effort` from the last attempt that ran, and adds `attempts` and
+`fallback_reason`.
+
+An attempt: `{provider, model, effort, attempt, started_at, duration_ms,
+exit_code, class, action, wait_s?, note?, error_excerpt}`.
 
 ## ETA estimate
 
