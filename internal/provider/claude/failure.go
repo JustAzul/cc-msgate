@@ -10,6 +10,8 @@ var _ provider.FailureClassifier = adapter{}
 
 // failureMarkers are the pieces of Claude's own messages that tell a class. The
 // classes are tried in order, so a message that fits two reads as the first.
+// An account-level refusal can arrive as an invalid_request_error, so the
+// account classes come before invalid and carry the texts of those refusals.
 var failureMarkers = []struct {
 	class   provider.FailureClass
 	markers []string
@@ -25,6 +27,8 @@ var failureMarkers = []struct {
 	{provider.FailureQuota, []string{
 		"credit balance is too low",
 		"out of extra usage",
+		"api usage limits",
+		"regain access on",
 		"quota",
 	}},
 	{provider.FailureAuth, []string{
@@ -34,6 +38,7 @@ var failureMarkers = []struct {
 		"oauth token has expired",
 		"authentication_error",
 		"api error: 401",
+		"organization has been disabled",
 	}},
 	{provider.FailureInvalid, []string{
 		"issue with the selected model",

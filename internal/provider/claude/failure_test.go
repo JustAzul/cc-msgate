@@ -25,6 +25,8 @@ func TestClassifyFailure(t *testing.T) {
 		{"credit balance", "Credit balance is too low", provider.FailureQuota},
 		{"extra usage", "You're out of extra usage", provider.FailureQuota},
 		{"quota", "Quota exceeded for this organization", provider.FailureQuota},
+		{"an API spend limit sent as an invalid request", `API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}`, provider.FailureQuota},
+		{"a disabled organization sent as an invalid request", `API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"This organization has been disabled."}}`, provider.FailureAuth},
 		{"invalid api key", "Invalid API key · Fix external API key", provider.FailureAuth},
 		{"login", "Please run /login · API Error: 401", provider.FailureAuth},
 		{"not logged in", "Not logged in", provider.FailureAuth},
