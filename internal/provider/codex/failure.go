@@ -30,6 +30,9 @@ var failureMarkers = []struct {
 		"access token could not be refreshed",
 		"codex login",
 	}},
+	{provider.FailureInvalid, []string{
+		"model is not supported",
+	}},
 }
 
 // ClassifyFailure is the class of a failed run's error text. Codex reports its

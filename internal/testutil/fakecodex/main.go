@@ -83,6 +83,10 @@ func run() int {
 
 	sleepFor("FAKECODEX_DELAY_MS") // before any event, so the session is announced late
 
+	if failsThisRun(os.Args[1:]) {
+		return failRun()
+	}
+
 	var fixture []byte
 	if f := os.Getenv("FAKECODEX_FIXTURE"); f != "" {
 		var err error
@@ -92,18 +96,9 @@ func run() int {
 		}
 		os.Stdout.Write(fixture)
 	}
-
-	if out := outputArg(os.Args[1:]); out != "" {
-		text, ok := os.LookupEnv("FAKECODEX_OUTPUT")
-		if !ok {
-			text, ok = lastAgentMessage(fixture)
-		}
-		if ok {
-			if err := os.WriteFile(out, []byte(text), 0o600); err != nil {
-				fmt.Fprintf(os.Stderr, "fakecodex: %v\n", err)
-				return 99
-			}
-		}
+	if err := writeOutput(fixture); err != nil {
+		fmt.Fprintf(os.Stderr, "fakecodex: %v\n", err)
+		return 99
 	}
 
 	if s := os.Getenv("FAKECODEX_STDERR"); s != "" {
@@ -112,6 +107,70 @@ func run() int {
 	sleepFor("FAKECODEX_SLEEP_MS")
 	code, _ := strconv.Atoi(os.Getenv("FAKECODEX_EXIT"))
 	return code
+}
+
+// writeOutput writes the -o file: FAKECODEX_OUTPUT when set, else the
+// fixture's last agent message; with neither there is nothing to write.
+func writeOutput(fixture []byte) error {
+	out := outputArg(os.Args[1:])
+	if out == "" {
+		return nil
+	}
+	text, ok := os.LookupEnv("FAKECODEX_OUTPUT")
+	if !ok {
+		text, ok = lastAgentMessage(fixture)
+	}
+	if !ok {
+		return nil
+	}
+	return os.WriteFile(out, []byte(text), 0o600)
+}
+
+// failRun ends a failing turn: FAKECODEX_FAIL_STDERR on stderr and the exit
+// FAKECODEX_FAIL_EXIT names, 1 when unset.
+func failRun() int {
+	fmt.Fprint(os.Stderr, os.Getenv("FAKECODEX_FAIL_STDERR"))
+	code, err := strconv.Atoi(os.Getenv("FAKECODEX_FAIL_EXIT"))
+	if err != nil {
+		return 1
+	}
+	return code
+}
+
+// failsThisRun reports whether this turn fails instead of answering. A turn
+// fails when FAKECODEX_FAIL_STDERR is set and, when FAKECODEX_FAIL_MODEL is set,
+// its -m names that model; with FAKECODEX_FAIL_RUNS=N and FAKECODEX_COUNTER
+// naming a file, only the first N turns counted in that file fail.
+func failsThisRun(args []string) bool {
+	if os.Getenv("FAKECODEX_FAIL_STDERR") == "" {
+		return false
+	}
+	if model := os.Getenv("FAKECODEX_FAIL_MODEL"); model != "" && flagValue(args, "-m") != model {
+		return false
+	}
+	limit, err := strconv.Atoi(os.Getenv("FAKECODEX_FAIL_RUNS"))
+	if err != nil {
+		return true
+	}
+	return countRun(os.Getenv("FAKECODEX_COUNTER")) <= limit
+}
+
+// countRun adds one to the count in path and returns the new count.
+func countRun(path string) int {
+	data, _ := os.ReadFile(path)
+	n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	n++
+	_ = os.WriteFile(path, []byte(strconv.Itoa(n)), 0o600)
+	return n
+}
+
+func flagValue(args []string, name string) string {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 // sleepFor sleeps for the milliseconds the environment variable names, if any.

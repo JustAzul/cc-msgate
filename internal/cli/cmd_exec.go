@@ -17,7 +17,7 @@ func init() {
 	register(Command{Name: "exec", Summary: "start a conversation and run its first turn", Run: runExec})
 }
 
-var execSpec = turnSpec{name: "exec", usage: "[flags] <prompt | -> [-- native flags]"}
+var execSpec = turnSpec{name: "exec", usage: "[flags] <prompt | -> [-- native flags]", chain: true}
 
 func runExec(ctx *Context, args []string) int {
 	p, exit, done := parseTurnArgs(ctx, execSpec, args)
@@ -30,11 +30,16 @@ func runExec(ctx *Context, args []string) int {
 		return ctx.Fail(ExitUsage, "unknown provider %q (known: %v)", p.provider, provider.Names())
 	}
 	eff := settings.Resolve(settings.Flags{Model: p.model, Effort: p.effort, Sandbox: p.sandbox, EffortSource: p.effortSource}, p.settingsSource)
-	if err := prov.Capabilities().Unsupported(provider.Needs{Command: "exec", Sandbox: eff.Sandbox, Harness: p.harness}); err != nil {
+	needs := provider.Needs{Command: "exec", Sandbox: eff.Sandbox, Harness: p.harness}
+	if err := prov.Capabilities().Unsupported(needs); err != nil {
 		return ctx.Fail(ExitUsage, "provider %q %v", p.provider, err)
 	}
 	if flagText, reserved := reservedPassthrough(prov, p.harness, p.passthrough); reserved {
 		return ctx.Fail(ExitUsage, "native flag %q is reserved by msgate and cannot be passed after --", flagText)
+	}
+	fallbacks, code := resolveFallbacks(ctx, p, needs)
+	if code != 0 {
+		return code
 	}
 
 	if len(p.positional)+boolToInt(p.promptFile != "") != 1 {
@@ -55,7 +60,7 @@ func runExec(ctx *Context, args []string) int {
 		return ctx.Fail(ExitInternal, "%v", err)
 	}
 	return runTurn(ctx, turn{
-		command: "exec", flags: p, prov: prov, eff: eff, cwd: cwd, prompt: prompt, st: store.Open(home),
+		command: "exec", flags: p, prov: prov, eff: eff, cwd: cwd, prompt: prompt, st: store.Open(home), fallbacks: fallbacks,
 		req: provider.Request{
 			Command: "exec", Cwd: cwd, Model: eff.Model, Effort: eff.Effort, Sandbox: eff.Sandbox,
 			Passthrough: p.passthrough, Harness: p.harness,

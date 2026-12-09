@@ -32,6 +32,9 @@ type admission struct {
 
 	// relay is set when the turn passes the prompt on to a child session.
 	relay *relayRecord
+
+	// fallbacks are the planned candidates after the primary, in order.
+	fallbacks []fallbackPlan
 }
 
 // requestRecord is runs/<run_id>/request.json: the resolved request and plan.
@@ -57,6 +60,8 @@ type requestRecord struct {
 	Passthrough   []string       `json:"passthrough"`
 	Plan          provider.Plan  `json:"plan"`
 	Relay         *relayRecord   `json:"relay,omitempty"`
+	// Fallback is the chain after the primary; absent for a call that names none.
+	Fallback []fallbackPlan `json:"fallback,omitempty"`
 }
 
 // UnmarshalJSON reads a request written before the purpose had its name: its
@@ -146,6 +151,7 @@ func (a admission) request() requestRecord {
 		Cwd: a.cwd, Source: f.source, SessionID: f.sessionID, AgentFeedback: f.agentFeedback, TimeoutS: timeoutSeconds(f.timeoutS),
 		CleanSentinel: f.cleanSentinel, MaterialLabel: f.materialLabel,
 		Attrs: f.attrs.object(), Passthrough: passthrough, Plan: a.plan, Relay: a.relay,
+		Fallback: a.fallbacks,
 	}
 }
 

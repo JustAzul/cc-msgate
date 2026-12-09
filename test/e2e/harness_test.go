@@ -47,6 +47,7 @@ func realMain(m *testing.M) int {
 	builds := []struct{ out, pkg string }{
 		{msgateBin, "./cmd/msgate"},
 		{filepath.Join(fakeDir, "codex"), "./internal/testutil/fakecodex"},
+		{filepath.Join(fakeDir, "claude"), "./internal/testutil/fakeclaude"},
 	}
 	for _, b := range builds {
 		cmd := exec.Command("go", "build", "-trimpath", "-o", b.out, b.pkg)
@@ -78,6 +79,10 @@ func findRepoRoot() (string, error) {
 }
 
 func fixture(name string) string { return filepath.Join(repoRoot, "testdata", "codex", name+".jsonl") }
+
+func claudeFixture(name string) string {
+	return filepath.Join(repoRoot, "testdata", "claude", name+".jsonl")
+}
 
 // sandbox is one test's isolated world: its own MSGATE_HOME and PATH.
 type sandbox struct {

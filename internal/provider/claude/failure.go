@@ -1,0 +1,59 @@
+package claude
+
+import (
+	"strings"
+
+	"github.com/JustAzul/cc-msgate/internal/provider"
+)
+
+var _ provider.FailureClassifier = adapter{}
+
+// failureMarkers are the pieces of Claude's own messages that tell a class. The
+// classes are tried in order, so a message that fits two reads as the first.
+var failureMarkers = []struct {
+	class   provider.FailureClass
+	markers []string
+}{
+	{provider.FailureRateLimit, []string{
+		"usage limit reached",
+		"hit your limit",
+		"rate_limit_error",
+		"rate limit",
+		"api error: 429",
+		"too many requests",
+	}},
+	{provider.FailureQuota, []string{
+		"credit balance is too low",
+		"out of extra usage",
+		"quota",
+	}},
+	{provider.FailureAuth, []string{
+		"invalid api key",
+		"please run /login",
+		"not logged in",
+		"oauth token has expired",
+		"authentication_error",
+		"api error: 401",
+	}},
+	{provider.FailureInvalid, []string{
+		"issue with the selected model",
+		"invalid_request_error",
+		"model not found",
+	}},
+}
+
+// ClassifyFailure is the class of a failed run's error text, matched ignoring
+// case against the markers of Claude's known messages. A transient failure
+// (overloaded, a server error, a dropped connection) and anything unknown is
+// other.
+func (adapter) ClassifyFailure(errText string) provider.FailureClass {
+	text := strings.ToLower(errText)
+	for _, group := range failureMarkers {
+		for _, marker := range group.markers {
+			if strings.Contains(text, marker) {
+				return group.class
+			}
+		}
+	}
+	return provider.FailureOther
+}

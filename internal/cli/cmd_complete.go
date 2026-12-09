@@ -231,6 +231,15 @@ func finishComplete(ctx *Context, st *store.Store, prov provider.Provider, f com
 // completeAnswerOf is the outcome of a call whose provider ran to an exit: an
 // API error when the exit was not zero, else the text of the final message. A
 // final message that cannot be read, other than for being absent, is an error.
+// completeFailure is the failure complete reports, one of auth, quota,
+// rate-limit or other: a request the provider refuses as invalid is other.
+func completeFailure(class provider.FailureClass) string {
+	if class == provider.FailureInvalid {
+		return string(provider.FailureOther)
+	}
+	return string(class)
+}
+
 func completeAnswerOf(prov provider.Provider, f completeFlags, res runner.OneShotResult, outputPath string) (completeAnswer, error) {
 	answer := completeAnswer{Model: f.model, Usage: completeUsageOf(res.Usage)}
 	if answer.Model == "" {
@@ -238,7 +247,7 @@ func completeAnswerOf(prov provider.Provider, f completeFlags, res runner.OneSho
 	}
 	if res.ExitCode != 0 {
 		answer.Outcome = outcomeAPIError
-		answer.Failure = string(provider.ClassifyFailure(prov, res.Error))
+		answer.Failure = completeFailure(provider.ClassifyFailure(prov, res.Error))
 		return answer, nil
 	}
 	text, err := os.ReadFile(outputPath)

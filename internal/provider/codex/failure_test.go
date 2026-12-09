@@ -29,6 +29,7 @@ var failureFixtures = map[string]provider.FailureClass{
 	"failure-auth-token-logged-out.txt":          "auth",
 	"failure-auth-token-refresh.txt":             "auth",
 	"failure-auth-account-id.txt":                "auth",
+	"failure-invalid-model.txt":                  "invalid",
 }
 
 func classifier(t *testing.T) provider.FailureClassifier {
@@ -70,12 +71,11 @@ func TestEveryRecordedFailureMessageIsListed(t *testing.T) {
 
 func TestCodexClassifiesOrdinaryFailuresAsOther(t *testing.T) {
 	cases := map[string]string{
-		"a model refused for the account": "{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The 'no-such-model-xyz' model is not supported when using Codex with a ChatGPT account.\"}}",
-		"a timeout":                       "the provider timed out after 5m0s",
-		"a sandbox denial":                "sandbox denied exec error, exit code: 1, stdout: , stderr: Permission denied",
-		"a missing binary":                "provider binary \"codex\" not found on PATH",
-		"an empty text":                   "",
-		"a server error after retries":    "Reconnecting... 5/5 (exceeded retry limit, last status: 500 Internal Server Error)",
+		"a timeout":                    "the provider timed out after 5m0s",
+		"a sandbox denial":             "sandbox denied exec error, exit code: 1, stdout: , stderr: Permission denied",
+		"a missing binary":             "provider binary \"codex\" not found on PATH",
+		"an empty text":                "",
+		"a server error after retries": "Reconnecting... 5/5 (exceeded retry limit, last status: 500 Internal Server Error)",
 	}
 	c := classifier(t)
 	for name, text := range cases {

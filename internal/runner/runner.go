@@ -47,16 +47,34 @@ type Job struct {
 	// DefaultShutdown.
 	Shutdown Shutdown
 
-	// OnFailure, when set, is called with the error excerpt of a run that ends
-	// failed, after the run is settled. It has no say in the run's outcome.
-	OnFailure func(excerpt string)
+	// OnFailure, when set, is called with the provider and the error excerpt of
+	// a run that ends failed, after the run is settled; with a fallback chain,
+	// of each attempt that fails, as it ends. It has no say in the outcome.
+	OnFailure func(prov provider.Provider, excerpt string)
+
+	// Fallbacks are the candidates after Provider and Plan, in order. With
+	// none, the run makes one attempt and nothing is retried.
+	Fallbacks []Candidate
+	// Waits are the waits between attempts of one candidate after a transient
+	// failure; nil means DefaultWaits. WaitDivisor, above 1, cuts each pause by
+	// that much and is for tests only: the record keeps the wait as chosen.
+	Waits       []time.Duration
+	WaitDivisor int
+	// Unavailable, when set, says why the health cache holds a provider
+	// unavailable now, or "" when it does not; such a candidate is skipped.
+	Unavailable func(providerName string) string
 
 	// Record carries the telemetry fields known before the run starts; the
 	// runner fills in the rest and appends it when the run is terminal.
 	Record telemetry.Record
 
 	startedAt time.Time
-	version   *string
+	// deadline is when the call's timeout ends it; zero when it has none.
+	deadline time.Time
+	// stopSignal is the signal that asked the call to stop, kept even when the
+	// provider's own exit won the race, so no later attempt starts.
+	stopSignal syscall.Signal
+	version    *string
 	// leaderProbe tells whether the provider's group leader has exited; nil
 	// means unknown.
 	leaderProbe func() leaderStatus
@@ -127,6 +145,9 @@ func Run(job Job) (Result, error) {
 	defer signal.Stop(sigs)
 
 	j.startedAt = j.Now()
+	if j.Timeout > 0 {
+		j.deadline = time.Now().Add(j.Timeout)
+	}
 	started := j.startedAt.UTC().Format(time.RFC3339)
 	st.State = "running"
 	st.StartedAt = &started
@@ -135,11 +156,22 @@ func Run(job Job) (Result, error) {
 		return Result{}, fmt.Errorf("writing the running state: %w", err)
 	}
 
+	o, err := j.runCandidates(&st, sigs)
+	if err != nil {
+		return Result{}, err
+	}
+	return j.finish(st, o), nil
+}
+
+// attempt runs the provider of the job's plan once, to its end, and returns
+// how it ended. It returns an error only for an internal failure that keeps the
+// provider from starting.
+func (j *Job) attempt(st *store.State, sigs <-chan os.Signal) (outcome, error) {
 	bin := j.Plan.Argv[0]
 	path, err := lookPath(bin, j.Env)
 	if err != nil {
 		excerpt := fmt.Sprintf("provider binary %q not found on PATH", bin)
-		return j.finish(st, outcome{state: "failed", exitCode: 127, label: "error", excerpt: excerpt, sdkStatus: SDKStatusProviderMissing}), nil
+		return outcome{state: "failed", exitCode: 127, label: "error", excerpt: excerpt, sdkStatus: SDKStatusProviderMissing}, nil
 	}
 
 	cmd := exec.Command(path, j.Plan.Argv[1:]...)
@@ -150,6 +182,8 @@ func Run(job Job) (Result, error) {
 	switch j.Plan.Stdin {
 	case provider.StdinPrompt:
 		cmd.Stdin = bytes.NewReader(j.Prompt)
+	case provider.StdinPlan:
+		cmd.Stdin = strings.NewReader(j.Plan.StdinText)
 	default:
 		cmd.Stdin = bytes.NewReader(nil)
 	}
@@ -159,18 +193,18 @@ func Run(job Job) (Result, error) {
 
 	out, err := newPipes()
 	if err != nil {
-		return Result{}, fmt.Errorf("opening the provider pipes: %w", err)
+		return outcome{}, fmt.Errorf("opening the provider pipes: %w", err)
 	}
 	defer out.closeReaders()
 	cmd.Stdout, cmd.Stderr = out.stdoutW, out.stderrW
 	if err := cmd.Start(); err != nil {
 		out.closeWriters()
 		excerpt := fmt.Sprintf("starting provider %q: %v", bin, err)
-		return j.finish(st, outcome{state: "failed", exitCode: 127, label: "error", excerpt: excerpt, sdkStatus: SDKStatusProviderMissing}), nil
+		return outcome{state: "failed", exitCode: 127, label: "error", excerpt: excerpt, sdkStatus: SDKStatusProviderMissing}, nil
 	}
 	out.closeWriters() // only the provider and its descendants hold the write ends now
 	pgid := cmd.Process.Pid
-	j.recordProviderGroup(&st, pgid)
+	j.recordProviderGroup(st, pgid)
 	j.watchLeader(pgid, st.ProviderStartTime)
 
 	// The version probe runs beside the provider so it adds no wall time.
@@ -180,7 +214,7 @@ func Run(job Job) (Result, error) {
 	tail := newTailBuffer(stderrTailBytes)
 	streamCh := make(chan streamResult, 1)
 	streamDone := make(chan struct{})
-	go func() { streamCh <- j.consume(out.stdoutR, st); close(streamDone) }()
+	go func() { streamCh <- j.consume(out.stdoutR, *st); close(streamDone) }()
 	tailDone := make(chan struct{})
 	go func() { io.Copy(tail, out.stderrR); close(tailDone) }()
 	waitCh := make(chan error, 1)
@@ -199,8 +233,21 @@ func Run(job Job) (Result, error) {
 	if terr := j.Store.WriteStderrTail(st.RunID, tail.Bytes()); terr != nil {
 		j.Warn(fmt.Sprintf("could not write stderr.tail: %v", terr))
 	}
+	j.writeStreamOutput(st.OutputPath, stream.output)
 	st.UnparsedEvents = stream.unparsed
-	return j.finish(st, j.outcomeOf(end, stream, tail.Bytes())), nil
+	return j.outcomeOf(end, stream, tail.Bytes()), nil
+}
+
+// writeStreamOutput writes the answer the events carried to the output path,
+// for a plan whose provider writes no output file itself. A failure only warns:
+// the run then reads as empty.
+func (j *Job) writeStreamOutput(path, text string) {
+	if !j.Plan.OutputFromStream || text == "" {
+		return
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		j.Warn(fmt.Sprintf("could not write the output file: %v", err))
+	}
 }
 
 // ErrCancelPending is returned by Run when a cancel request is waiting for a
@@ -268,10 +315,17 @@ func (j *Job) outcomeOf(end ended, stream streamResult, stderr []byte) outcome {
 		o.excerpt = "cancelled by " + signalName(end.signal)
 	default:
 		o.exitCode = exit
+		if stream.failed && exit == 0 {
+			o.exitCode = exitTurnFailed // the provider said the turn failed yet exited 0
+		}
 		o.eventError, o.stderrLine = stream.lastError, lastNonEmptyLine(stderr)
 	}
 	return o
 }
+
+// exitTurnFailed is the exit of a run whose provider exited 0 after an event
+// said the turn failed.
+const exitTurnFailed = 1
 
 func signalName(s syscall.Signal) string {
 	switch s {
@@ -365,8 +419,8 @@ type ended struct {
 // exit but waitCh has not delivered it yet.
 func (j *Job) await(pgid int, waitCh <-chan error, sigs <-chan os.Signal) ended {
 	var timeoutC <-chan time.Time
-	if j.Timeout > 0 {
-		t := time.NewTimer(j.Timeout)
+	if limit := j.timeLimit(); limit > 0 {
+		t := time.NewTimer(limit)
 		defer t.Stop()
 		timeoutC = t.C
 	}
@@ -379,6 +433,7 @@ func (j *Job) await(pgid int, waitCh <-chan error, sigs <-chan os.Signal) ended 
 	case sig := <-sigs:
 		end.reason = endSignal
 		end.signal, _ = sig.(syscall.Signal)
+		j.stopSignal = end.signal
 	}
 	select {
 	case err := <-waitCh:
@@ -392,6 +447,15 @@ func (j *Job) await(pgid int, waitCh <-chan error, sigs <-chan os.Signal) ended 
 	end = j.terminate(pgid, waitCh)
 	end.reason, end.signal = reason, sig
 	return end
+}
+
+// timeLimit is how long the provider may still run: what is left of the call's
+// deadline once it has one, else the timeout itself; 0 means no limit.
+func (j *Job) timeLimit() time.Duration {
+	if j.deadline.IsZero() {
+		return j.Timeout
+	}
+	return max(time.Until(j.deadline), time.Nanosecond)
 }
 
 // terminate sends SIGTERM to the provider's group and, if the group leader is
@@ -451,8 +515,27 @@ func (j *Job) appendTelemetry(st store.State, label, excerpt string, o outcome) 
 	rec.Usage = provider.NormalizeUsage(rec.Command, o.usage)
 	rec.ProviderSessionID = nullable(o.sessionID)
 	rec.ModelUsed, rec.EffortUsed = nullable(o.modelUsed), nullable(o.effortUsed)
+	withChain(&rec, st)
 	if err := telemetry.Append(j.Store.Home, rec, j.Now(), telemetry.Options{}); err != nil {
 		j.Warn(fmt.Sprintf("could not append the telemetry record: %v", err))
+	}
+}
+
+// withChain adds what the run's state records of a fallback chain to rec: the
+// attempts, why the call left its primary, and the provider, model and effort
+// of the candidate that ran last. It reads the state, so a run settled by
+// another process records them too.
+func withChain(rec *telemetry.Record, st store.State) {
+	if len(st.Attempts) == 0 {
+		return
+	}
+	rec.Attempts = st.Attempts
+	rec.FallbackReason = nullable(FallbackReason(st.Attempts))
+	for i := len(st.Attempts) - 1; i >= 0; i-- {
+		if a := st.Attempts[i]; a.Action != actionSkip {
+			rec.Provider, rec.Model, rec.Effort = a.Provider, a.Model, a.Effort
+			return
+		}
 	}
 }
 
@@ -498,6 +581,8 @@ type streamResult struct {
 	lastError string
 	usage     *provider.Usage
 	sessionID string
+	output    string // the answer the events carried, for a plan that writes no file
+	failed    bool   // an event said the turn failed
 }
 
 // consume parses provider stdout line by line as it arrives, persists the
@@ -553,6 +638,10 @@ func (res *streamResult) fold(ev provider.Event) (newSession bool) {
 	if ev.ErrorMsg != "" {
 		res.lastError = ev.ErrorMsg
 	}
+	if ev.Output != "" {
+		res.output = ev.Output
+	}
+	res.failed = res.failed || ev.Failed
 	return newSession
 }
 
@@ -665,8 +754,8 @@ func (j *Job) finish(st store.State, o outcome) Result {
 		j.Warn(fmt.Sprintf("could not clear the conversation's active run: %v", err))
 	}
 	j.appendTelemetry(st, label, excerpt, o)
-	if state == "failed" && j.OnFailure != nil {
-		j.OnFailure(excerpt)
+	if state == "failed" && j.OnFailure != nil && len(j.Fallbacks) == 0 {
+		j.OnFailure(j.Provider, excerpt)
 	}
 	return Result{State: st, ProviderExit: o.providerExit, ExitCode: exit, SDKStatus: o.sdkStatus, Usage: o.usage}
 }

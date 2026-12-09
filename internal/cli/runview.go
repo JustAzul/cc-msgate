@@ -117,6 +117,10 @@ type runView struct {
 	StartedAt     *string `json:"started_at"`
 	EndedAt       *string `json:"ended_at"`
 	ErrorExcerpt  *string `json:"error_excerpt"`
+	// Provider and Attempts are shown only for a call that names a fallback
+	// chain: the provider running or that ran last, and each attempt so far.
+	Provider string          `json:"provider,omitempty"`
+	Attempts []store.Attempt `json:"attempts,omitempty"`
 }
 
 func viewOf(s store.State, req requestRecord) runView {
@@ -124,6 +128,7 @@ func viewOf(s store.State, req requestRecord) runView {
 		runResult: resultOf(s), Turn: s.Turn, Background: s.Background,
 		Command: req.Command, Purpose: req.Purpose, Source: req.Source, SessionID: nullable(req.SessionID),
 		AgentFeedback: req.AgentFeedback, AdmittedAt: s.AdmittedAt, StartedAt: s.StartedAt, EndedAt: s.EndedAt, ErrorExcerpt: s.ErrorExcerpt,
+		Provider: s.Provider, Attempts: s.Attempts,
 	}
 }
 

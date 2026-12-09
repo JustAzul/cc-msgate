@@ -74,6 +74,9 @@ func sendTurn(ctx *Context, st *store.Store, p parsedTurn, conv store.Conversati
 	if code != 0 {
 		return code
 	}
+	if !prov.Capabilities().Supports("resume") {
+		return ctx.Fail(ExitNotResumable, "conversation %s is not resumable: provider %q keeps no session to continue", conv.ConversationID, p.provider)
+	}
 	if !p.given["purpose"] {
 		p.purpose = conv.Defaults.Purpose
 	}

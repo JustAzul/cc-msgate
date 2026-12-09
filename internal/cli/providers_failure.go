@@ -8,11 +8,11 @@ import (
 	"github.com/JustAzul/cc-msgate/internal/store"
 )
 
-// markOnFailure is the hook a run runs when it ends failed: it marks prov
-// unavailable in the cache when the error text says it cannot be used. A
-// failure to write the mark only warns.
-func markOnFailure(st *store.Store, prov provider.Provider, now func() time.Time, warn func(string)) func(string) {
-	return func(errText string) {
+// markOnFailure is the hook a run runs when it, or one of its attempts, ends
+// failed: it marks the provider unavailable in the cache when the error text
+// says it cannot be used. A failure to write the mark only warns.
+func markOnFailure(st *store.Store, now func() time.Time, warn func(string)) func(provider.Provider, string) {
+	return func(prov provider.Provider, errText string) {
 		if err := markProviderDown(st, prov, errText, now()); err != nil {
 			warn(fmt.Sprintf("could not mark provider %s unavailable: %v", prov.Name(), err))
 		}
@@ -31,6 +31,6 @@ func markProviderDown(st *store.Store, prov provider.Provider, errText string, n
 	if err != nil {
 		return err
 	}
-	name := prov.Name()
-	return st.UpdateProviders(func(c *store.ProviderCache) { c.Providers[name] = entry })
+	key := healthKey(prov.Name())
+	return st.UpdateProviders(func(c *store.ProviderCache) { c.Providers[key] = entry })
 }

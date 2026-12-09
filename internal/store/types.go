@@ -25,6 +25,29 @@ type State struct {
 	UnparsedEvents int     `json:"unparsed_events"`
 	OutputPath     string  `json:"output_path"`
 	RunDir         string  `json:"run_dir"`
+	// Provider and Attempts are written only for a call that names a fallback
+	// chain: the candidate's provider running or that ran last, and each
+	// attempt as it ends.
+	Provider string    `json:"provider,omitempty"`
+	Attempts []Attempt `json:"attempts,omitempty"`
+}
+
+// Attempt is one try of one candidate of a call that names a fallback chain.
+type Attempt struct {
+	Provider  string  `json:"provider"`
+	Model     *string `json:"model"`
+	Effort    *string `json:"effort"`
+	Attempt   int     `json:"attempt"`    // of this candidate, from 1; 0 for a skip
+	StartedAt *string `json:"started_at"` // null for a skip
+	// DurationMS and ExitCode are what the provider took and exited with; a
+	// skip, or a provider that never ran to an exit, has no exit code.
+	DurationMS int64   `json:"duration_ms"`
+	ExitCode   *int    `json:"exit_code"`
+	Class      string  `json:"class"`  // the failure's class; empty for a success
+	Action     string  `json:"action"` // done, retry, fallback, skip or stop
+	WaitS      *int64  `json:"wait_s,omitempty"`
+	Note       string  `json:"note,omitempty"`
+	Excerpt    *string `json:"error_excerpt"`
 }
 
 // Defaults are the first-turn settings a conversation keeps, with where each

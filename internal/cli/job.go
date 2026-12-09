@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -18,15 +19,54 @@ func buildJob(ctx *Context, st *store.Store, prov provider.Provider, req request
 	if req.TimeoutS != nil {
 		timeout = time.Duration(*req.TimeoutS) * time.Second
 	}
-	return runner.Job{
+	warn := func(msg string) { ctx.Warnf("%s", msg) }
+	job := runner.Job{
 		Store: st, Provider: prov, Plan: req.Plan, Prompt: jobPrompt(prov, req.Relay, prompt), Env: ctx.Env, State: state,
 		CleanSentinel: req.CleanSentinel, MaterialLabel: req.MaterialLabel,
 		Timeout:  timeout,
 		Shutdown: runner.ShutdownFromEnv(ctx.Getenv),
-		Warn:     func(msg string) { ctx.Warnf("%s", msg) }, Now: ctx.Now,
+		Warn:     warn, Now: ctx.Now,
 		Record:    telemetryRecord(req, state.Background),
-		OnFailure: markOnFailure(st, prov, ctx.Now, func(msg string) { ctx.Warnf("%s", msg) }),
+		OnFailure: markOnFailure(st, ctx.Now, warn),
 	}
+	if len(req.Fallback) > 0 {
+		job.Fallbacks = candidatesOf(req.Fallback, warn)
+		job.Unavailable = heldUnavailable(st, ctx.Now, warn)
+		job.WaitDivisor = testWaitDivisor(ctx.Getenv)
+	}
+	return job
+}
+
+// candidatesOf is the runner's view of the fallbacks a request records. A
+// provider this build does not know is left out, with a warning.
+func candidatesOf(plans []fallbackPlan, warn func(string)) []runner.Candidate {
+	var out []runner.Candidate
+	for _, fp := range plans {
+		prov, ok := provider.Get(fp.Provider)
+		if !ok {
+			warn(fmt.Sprintf("fallback provider %q is not known to this msgate; it is left out", fp.Provider))
+			continue
+		}
+		out = append(out, runner.Candidate{Provider: prov, Plan: fp.Plan, Model: textOf(fp.Model), Effort: textOf(fp.Effort), Missing: fp.Missing})
+	}
+	return out
+}
+
+// testWaitDivisor is the test-only MSGATE_TEST_RETRY_WAIT_DIVISOR: a whole
+// number above 1 that cuts every wait between attempts by that much.
+func testWaitDivisor(getenv func(string) string) int {
+	n, err := strconv.Atoi(getenv("MSGATE_TEST_RETRY_WAIT_DIVISOR"))
+	if err != nil || n <= 1 {
+		return 0
+	}
+	return n
+}
+
+func textOf(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // telemetryRecord holds the run-record fields known once a run is admitted.

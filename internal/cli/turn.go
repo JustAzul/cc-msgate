@@ -31,6 +31,9 @@ type turn struct {
 	// relay is set when the turn passes the prompt on to a child session of
 	// the one it resumes.
 	relay *relayRecord
+	// fallbacks are the candidates after prov, in order; none means the call
+	// names no chain and runs one attempt.
+	fallbacks []fallbackCandidate
 }
 
 // runTurn plans the turn and, unless it is a dry run, admits and runs it in
@@ -43,7 +46,7 @@ func runTurn(ctx *Context, t turn) int {
 		return code
 	}
 	t.req.OutputPath = t.st.OutputPath(runID)
-	plan, code := t.plan(ctx)
+	plan, fallbackPlans, code := t.planChain(ctx)
 	if code != 0 {
 		return code
 	}
@@ -54,10 +57,12 @@ func runTurn(ctx *Context, t turn) int {
 			Provider string `json:"provider"`
 			RunID    string `json:"run_id"`
 			provider.Plan
-		}{t.command, p.provider, runID, plan})
+			Fallback []fallbackPlan `json:"fallback,omitempty"`
+		}{t.command, p.provider, runID, plan, fallbackPlans})
 	}
 
 	adm := t.admission(runID, plan, now)
+	adm.fallbacks = fallbackPlans
 	ctx.IDs["run_id"], ctx.IDs["conversation_id"] = runID, adm.conversationID
 	state, err := admit(t.st, adm)
 	if err != nil {
@@ -101,6 +106,37 @@ func (t *turn) plan(ctx *Context) (provider.Plan, int) {
 		return provider.Plan{}, ctx.Fail(ExitInternal, "building the provider plan: %v", err)
 	}
 	return plan, 0
+}
+
+// planChain is the primary's plan and then each fallback's.
+func (t *turn) planChain(ctx *Context) (provider.Plan, []fallbackPlan, int) {
+	plan, code := t.plan(ctx)
+	if code != 0 {
+		return plan, nil, code
+	}
+	fallbacks, code := t.planFallbacks(ctx)
+	return plan, fallbacks, code
+}
+
+// planFallbacks is the plan of each fallback: the primary's request with the
+// candidate's own model and effort, built once the harness instructions are in
+// place.
+func (t *turn) planFallbacks(ctx *Context) ([]fallbackPlan, int) {
+	var plans []fallbackPlan
+	for i, c := range t.fallbacks {
+		req := t.req
+		req.Model, req.Effort = c.model, c.effort
+		plan, err := c.prov.BuildPlan(req)
+		fp := fallbackPlan{Provider: c.prov.Name(), Model: nullable(c.model), Effort: nullable(c.effort), Plan: plan}
+		switch {
+		case errors.Is(err, provider.ErrBinaryMissing):
+			fp.Missing = err.Error() // the run skips it, as it skips a provider that cannot be used
+		case err != nil:
+			return nil, ctx.Fail(ExitInternal, "building the plan of fallback %d: %v", i+1, err)
+		}
+		plans = append(plans, fp)
+	}
+	return plans, 0
 }
 
 // admission is the turn's admission as run runID with plan.

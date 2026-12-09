@@ -13,6 +13,7 @@ import (
 	"time"
 
 	// Provider adapters register themselves from init().
+	_ "github.com/JustAzul/cc-msgate/internal/provider/claude"
 	_ "github.com/JustAzul/cc-msgate/internal/provider/codex"
 )
 

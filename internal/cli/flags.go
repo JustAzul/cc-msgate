@@ -36,6 +36,9 @@ type turnFlags struct {
 	background     bool
 	agentFeedback  bool
 	attrs          attrList
+	// fallbacks are the candidates after the primary, in the order given; only
+	// a turn that starts a conversation takes them.
+	fallbacks []candidateSpec
 }
 
 // timeoutFlag parses --timeout: a positive whole number of seconds.
@@ -169,6 +172,8 @@ type turnSpec struct {
 	name  string
 	usage string                 // synopsis printed after "msgate <name> "
 	extra func(fs *flag.FlagSet) // registers the command's own flags; may be nil
+	// chain registers --fallback: set for the turns that start a conversation.
+	chain bool
 }
 
 // parseTurnArgs parses the flags of a turn command with the standard library.
@@ -213,6 +218,9 @@ func parseTurnArgs(ctx *Context, spec turnSpec, args []string) (p parsedTurn, ex
 	fs.BoolVar(&f.background, "background", false, "admit the run as a job and return once its worker is running")
 	fs.BoolVar(&f.agentFeedback, "agent-feedback", isOn(ctx.Getenv(agentFeedbackEnv)),
 		"show the run in its Claude Code session while it works (needs a session id; default from "+agentFeedbackEnv+")")
+	if spec.chain {
+		fs.Var(fallbackFlag{&f.fallbacks}, "fallback", "a candidate to fall back to, after the primary and any earlier one: provider=<name>[,model=<id>][,effort=<level>] (repeatable)")
+	}
 	if spec.extra != nil {
 		spec.extra(fs)
 	}

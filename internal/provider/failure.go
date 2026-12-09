@@ -8,7 +8,10 @@ const (
 	FailureAuth      FailureClass = "auth"
 	FailureQuota     FailureClass = "quota"
 	FailureRateLimit FailureClass = "rate-limit"
-	FailureOther     FailureClass = "other"
+	// FailureInvalid is a request the provider refuses as such, an unknown
+	// model for one: asking again, or elsewhere, cannot help.
+	FailureInvalid FailureClass = "invalid"
+	FailureOther   FailureClass = "other"
 )
 
 // FailureClassifier is a provider that can tell, from the text of a failed

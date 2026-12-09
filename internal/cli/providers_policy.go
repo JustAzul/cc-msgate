@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -28,18 +29,74 @@ const (
 // provider: only its status page is checked, and the plugin marks it.
 const anthropicProvider = "anthropic"
 
-// healthProviders is every key the cache can hold, sorted: each registered
-// provider plus Claude.
+// healthProviders is every key the cache can hold, sorted: Claude, plus each
+// registered provider that keeps a key of its own.
 func healthProviders() []string {
-	names := append(provider.Names(), anthropicProvider)
+	names := []string{anthropicProvider}
+	for _, name := range provider.Names() {
+		if _, shared := sharedHealth[name]; !shared {
+			names = append(names, name)
+		}
+	}
 	slices.Sort(names)
 	return names
+}
+
+// healthKey is the cache key that speaks for a provider's availability.
+func healthKey(name string) string {
+	if key, ok := sharedHealth[name]; ok {
+		return key
+	}
+	return name
 }
 
 // holdsMark reports whether e is a mark that has not reached its end, which a
 // check never replaces and a reader has no reason to question.
 func holdsMark(e store.ProviderEntry, now time.Time) bool {
 	return e.Source == sourceMark && e.ResetsAt != nil && e.ResetsAt.After(now)
+}
+
+// sharedHealth names, for a provider whose account another cache key speaks
+// for, that key: the claude provider runs on the Claude account the plugin
+// marks and the status page checks under anthropic, so it keeps no key of its
+// own and its failures mark anthropic.
+var sharedHealth = map[string]string{"claude": anthropicProvider}
+
+// skippedReasons are the reasons a call's candidate is not tried for while
+// the cache holds them: no attempt could succeed before they end.
+var skippedReasons = map[string]bool{
+	provider.ReasonQuotaExhausted: true, provider.ReasonRateLimited: true,
+	provider.ReasonNotLoggedIn: true, provider.ReasonNotInstalled: true,
+}
+
+// heldUnavailable is the runner's view of the cache: why a provider is held
+// unavailable now, for a reason in skippedReasons, by an entry that is still
+// believed, or "" when it is not. A cache that cannot be read holds nothing.
+func heldUnavailable(st *store.Store, now func() time.Time, warn func(string)) func(string) string {
+	return func(name string) string {
+		cache, err := st.ReadProviders()
+		if err != nil {
+			warn(fmt.Sprintf("reading the provider cache: %v", err))
+			return ""
+		}
+		key := healthKey(name)
+		if e, ok := cache.Providers[key]; ok && heldDown(e, now()) {
+			return describeDown(key, e)
+		}
+		return ""
+	}
+}
+
+func heldDown(e store.ProviderEntry, now time.Time) bool {
+	return !e.Available && skippedReasons[e.Reason] && (holdsMark(e, now) || !isStale(e, now))
+}
+
+func describeDown(key string, e store.ProviderEntry) string {
+	why := key + " " + e.Reason
+	if e.ResetsAt != nil {
+		why += " until " + e.ResetsAt.UTC().Format(time.RFC3339)
+	}
+	return why
 }
 
 // isStale reports whether e is old enough to be looked at again.

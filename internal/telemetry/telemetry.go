@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JustAzul/cc-msgate/internal/provider"
+	"github.com/JustAzul/cc-msgate/internal/store"
 )
 
 // Version is the record schema version.
@@ -60,6 +61,12 @@ type Record struct {
 	Usage             *provider.Usage `json:"usage"`
 	ProviderSessionID *string         `json:"provider_session_id"`
 	Attrs             map[string]any  `json:"attrs"`
+	// Attempts and FallbackReason are written only for a call that names a
+	// fallback chain; Provider, Model and Effort are then the candidate that
+	// ran last. FallbackReason says why the call left its primary, or is
+	// absent when it did not.
+	Attempts       []store.Attempt `json:"attempts,omitempty"`
+	FallbackReason *string         `json:"fallback_reason,omitempty"`
 }
 
 // Options tune an append.

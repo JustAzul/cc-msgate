@@ -8,27 +8,11 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/JustAzul/cc-msgate/internal/provider"
-	"github.com/JustAzul/cc-msgate/internal/statuspage"
+	"github.com/JustAzul/cc-msgate/internal/provider/claude"
 	"github.com/JustAzul/cc-msgate/internal/store"
 )
-
-// anthropicStatusEnv names the environment variable that points Claude's
-// status page check at another source, or switches it off with "off".
-const anthropicStatusEnv = "MSGATE_STATUS_URL_ANTHROPIC"
-
-// defaultAnthropicStatusURL is Anthropic's status page.
-const defaultAnthropicStatusURL = "https://status.claude.com/api/v2/summary.json"
-
-// anthropicStatusTimeout is how long the status page may take before the check
-// counts as unable to run.
-const anthropicStatusTimeout = 5 * time.Second
-
-// anthropicComponents are the status page components whose major outage stops
-// Claude.
-var anthropicComponents = []string{"Claude API (api.anthropic.com)", "Claude Code"}
 
 // runProvidersRefresh checks every provider and writes the cache. It takes the
 // refresh lock without waiting: when another refresh holds it, this one has
@@ -116,42 +100,8 @@ func checkProvider(ctx *Context, name string) provider.Health {
 	return provider.CheckHealth(context.Background(), p, ctx.Env)
 }
 
-// checkAnthropic is Claude's health from its status page: a major outage of a
-// watched component marks it down. A page that cannot be read, or is switched
-// off, says nothing, and with nothing to go on the reason is unknown.
+// checkAnthropic is Claude's health from its status page, the one check of
+// the anthropic key.
 func checkAnthropic(ctx *Context) provider.Health {
-	health := provider.Health{CheckedAt: time.Now().UTC()}
-	url := ctx.Getenv(anthropicStatusEnv)
-	if url == "" {
-		url = defaultAnthropicStatusURL
-	}
-	timed, cancel := context.WithTimeout(context.Background(), anthropicStatusTimeout)
-	defer cancel()
-	down, err := statuspage.MajorOutage(timed, url, anthropicComponents...)
-	switch {
-	case err == nil && down:
-		health.Reason = provider.ReasonProviderOutage
-	case err == nil:
-		health.Available = true
-	default:
-		health.Available, health.Reason = true, provider.ReasonUnknown
-		if why := statusSkipReason(timed, err); why != "" {
-			health.Skipped = []string{"status page: " + why}
-		}
-	}
-	return health
-}
-
-// statusSkipReason says briefly why the status page could not be read; it is
-// empty for a page switched off on purpose.
-func statusSkipReason(timed context.Context, err error) string {
-	switch {
-	case errors.Is(err, statuspage.ErrOff):
-		return ""
-	case timed.Err() != nil:
-		return "timed out"
-	case errors.Is(err, statuspage.ErrUnreadable):
-		return "unreadable answer"
-	}
-	return "unreachable"
+	return claude.CheckStatusPage(context.Background(), ctx.Env)
 }

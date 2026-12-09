@@ -9,6 +9,7 @@ import (
 	"sort"
 	"text/tabwriter"
 
+	"github.com/JustAzul/cc-msgate/internal/runner"
 	"github.com/JustAzul/cc-msgate/internal/store"
 )
 
@@ -80,10 +81,34 @@ func printRun(ctx *Context, st *store.Store, state store.State, asJSON bool) int
 		{"state", v.State}, {"kind", v.kind()}, {"purpose", v.Purpose}, {"admitted_at", v.AdmittedAt},
 		{"output_path", v.OutputPath},
 	}
+	rows = append(rows, attemptRows(v)...)
 	for _, r := range rows {
 		fmt.Fprintf(ctx.Stdout, "%s: %s\n", r[0], r[1])
 	}
 	return ExitOK
+}
+
+// attemptRows are the lines a run of a fallback chain adds: the provider and
+// one line per attempt, "<provider>[/<model>] #<n>: <action>[ (<class>)][, wait <s>s]".
+func attemptRows(v runView) [][2]string {
+	if v.Provider == "" && len(v.Attempts) == 0 {
+		return nil
+	}
+	rows := [][2]string{{"provider", v.Provider}}
+	for i, a := range v.Attempts {
+		line := fmt.Sprintf("%s #%d: %s", runner.CandidateLabel(a.Provider, textOf(a.Model)), a.Attempt, a.Action)
+		if a.Class != "" {
+			line += " (" + a.Class + ")"
+		}
+		if a.WaitS != nil {
+			line += fmt.Sprintf(", wait %ds", *a.WaitS)
+		}
+		if a.Note != "" {
+			line += ": " + a.Note
+		}
+		rows = append(rows, [2]string{fmt.Sprintf("attempt %d", i+1), line})
+	}
+	return rows
 }
 
 func listRuns(ctx *Context, st *store.Store, sessionID string, asJSON bool) int {

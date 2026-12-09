@@ -85,6 +85,9 @@ type StdinSource string
 const (
 	StdinPrompt StdinSource = "prompt"
 	StdinEmpty  StdinSource = "empty"
+	// StdinPlan sends the plan's own StdinText: the provider wrote the prompt,
+	// as for a review a provider has no command of its own for.
+	StdinPlan StdinSource = "plan"
 )
 
 // Request is the provider-neutral description of one turn.
@@ -121,6 +124,11 @@ type Plan struct {
 	Dir       string            `json:"cwd"`
 	EnvAdd    map[string]string `json:"env_add"`
 	EnvRemove []string          `json:"env_remove"`
+	// StdinText is the standard input of a plan whose Stdin is StdinPlan.
+	StdinText string `json:"stdin_text,omitempty"`
+	// OutputFromStream is set by a provider that writes no output file: the
+	// runner writes the Output its events carry to the output path instead.
+	OutputFromStream bool `json:"output_from_stream,omitempty"`
 }
 
 // Usage is the token accounting a provider reports.
@@ -162,6 +170,12 @@ type Event struct {
 	Usage     *Usage    // non-nil on usage-bearing events
 	ErrorMsg  string    // non-empty on error-bearing events
 	Progress  *Progress // non-nil on events that show what the provider is doing
+	// Output is the turn's final answer, on the event that carries it; only a
+	// plan with OutputFromStream reads it.
+	Output string
+	// Failed says the turn failed; a run whose provider then exits 0 still
+	// ends failed.
+	Failed bool
 }
 
 // Progress is one thing the provider did while it worked, as a person

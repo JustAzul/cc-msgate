@@ -18,6 +18,7 @@ func runReview(ctx *Context, args []string) int {
 	spec := turnSpec{
 		name:  "review",
 		usage: "[flags] (--base <branch> | --uncommitted | --commit <sha>) [-- native flags]",
+		chain: true,
 		extra: func(fs *flag.FlagSet) {
 			fs.StringVar(&base, "base", "", "review the changes against this branch")
 			fs.BoolVar(&uncommitted, "uncommitted", false, "review the uncommitted changes")
@@ -44,6 +45,10 @@ func runReview(ctx *Context, args []string) int {
 	if code := checkedReview(ctx, prov, p, eff, target); code != 0 {
 		return code
 	}
+	fallbacks, code := resolveFallbacks(ctx, p, provider.Needs{Command: "review", Sandbox: eff.Sandbox, ReviewTarget: target, Harness: p.harness})
+	if code != 0 {
+		return code
+	}
 
 	cwd, code := resolveCwd(ctx, p.cwd, p.dryRun)
 	if code != 0 {
@@ -54,7 +59,7 @@ func runReview(ctx *Context, args []string) int {
 		return ctx.Fail(ExitInternal, "%v", err)
 	}
 	return runTurn(ctx, turn{
-		command: "review", flags: p, prov: prov, eff: eff, cwd: cwd, st: store.Open(home),
+		command: "review", flags: p, prov: prov, eff: eff, cwd: cwd, st: store.Open(home), fallbacks: fallbacks,
 		req: provider.Request{
 			Command: "review", Cwd: cwd, Model: eff.Model, Effort: eff.Effort, Sandbox: eff.Sandbox,
 			Passthrough: p.passthrough, ReviewTarget: target, ReviewRef: ref, Harness: p.harness,
