@@ -3,6 +3,7 @@
 // read and tested on their own.
 
 import { CHAIN_SHAPE, fallbackFlags, isChain } from './fallback.js'
+import { isLimit, limitFlags } from './limit.js'
 
 export const POLL_MS = 15000
 export const NOTICE_OUTPUT_BYTES = 8192
@@ -71,8 +72,18 @@ export function turnCommand(bin, sessionId, input, source) {
   if (settings.error) return settings
   const chain = chainFlags(args.fallback, isContinuation)
   if (chain.error) return chain
-  argv.push(...settings.flags, ...chain.flags, '-')
+  const limit = timeoutFlags(args.timeout)
+  if (limit.error) return limit
+  argv.push(...settings.flags, ...chain.flags, ...limit.flags, '-')
   return { argv, stdin: args.prompt, isContinuation }
+}
+
+// timeoutFlags are the flags of the time limit a run names, in seconds; a run
+// that names none has none.
+function timeoutFlags(timeout) {
+  if (timeout === undefined || timeout === null) return { flags: [] }
+  if (!isLimit(timeout) || timeout === 0) return fail('timeout must be a positive whole number of seconds')
+  return { flags: limitFlags(timeout) }
 }
 
 // settingFlags are the flags of the settings a run names, each one text.

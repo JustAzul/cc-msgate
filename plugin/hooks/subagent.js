@@ -4,6 +4,7 @@
 // tested on their own.
 
 import { fallbackFlags } from './fallback.js'
+import { limitFlags } from './limit.js'
 import { RESULT_OUTPUT_BYTES, cutBytes, isTerminal, resultNote } from './lib.js'
 import { formatCost, formatLowerBound } from './prices.js'
 
@@ -65,9 +66,10 @@ function fail(error) {
   return { error }
 }
 
-// The flags every job of a row carries.
-function jobFlags(sessionId) {
-  return ['--background', '--json', '--source', AGENT_SOURCE, '--session-id', sessionId]
+// The flags every job of a row carries, its time limit in seconds (0 for none)
+// included.
+function jobFlags(sessionId, limit) {
+  return ['--background', '--json', '--source', AGENT_SOURCE, '--session-id', sessionId, ...limitFlags(limit)]
 }
 
 // admissionFlags are the flags of the first turn of a row: the purpose the type
@@ -75,14 +77,14 @@ function jobFlags(sessionId) {
 // with, recorded as coming from a profile, then its fallback chain. A setting the
 // type does not name is left to the provider. An effort the Agent call asked for takes the place of the
 // type's, and is recorded as coming from a flag.
-function admissionFlags(name, sessionId, backed, effort) {
+function admissionFlags(name, sessionId, backed, { effort, limit }) {
   const flagsOf = (setting) => {
     if (setting === 'effort' && effort !== undefined) return ['--effort', effort, '--effort-source', 'flag']
     return backed[setting] === undefined ? [] : ['--' + setting, backed[setting]]
   }
   const settings = ['model', 'effort', 'sandbox', 'harness', 'provider'].flatMap(flagsOf)
   const chain = backed.fallback === undefined ? [] : fallbackFlags(backed.fallback)
-  const [background, json, ...rest] = jobFlags(sessionId)
+  const [background, json, ...rest] = jobFlags(sessionId, limit)
   return [background, json, '--purpose', backed.purpose ?? name, ...rest, '--settings-source', 'profile', ...settings, ...chain]
 }
 
@@ -101,11 +103,12 @@ export function reviewFlags(prompt) {
 // firstTurnCommand starts the conversation of a new row of a backed type. `row`
 // names the type (`name`, without its plugin's prefix) and what it is backed
 // with. The prompt goes on standard input so no prompt text ever becomes part of
-// an argument; a review reads it as its one target instead. `effort` is the one
-// the Agent call asked for, when it did.
-export function firstTurnCommand(row, bin, sessionId, prompt, effort) {
+// an argument; a review reads it as its one target instead. `turn.effort` is the
+// one the Agent call asked for, when it did; `turn.limit` the row's time limit
+// in seconds, 0 for none.
+export function firstTurnCommand(row, bin, sessionId, prompt, turn) {
   if (prompt === '') return fail('the prompt is empty')
-  const flags = admissionFlags(row.name, sessionId, row.backed, effort)
+  const flags = admissionFlags(row.name, sessionId, row.backed, turn)
   if (row.backed.command !== 'review') return { argv: [bin, row.backed.command, ...flags, '-'], stdin: prompt }
 
   const target = reviewFlags(prompt)
@@ -113,10 +116,11 @@ export function firstTurnCommand(row, bin, sessionId, prompt, effort) {
   return { argv: [bin, 'review', ...target.flags, ...flags] }
 }
 
-// followUpCommand sends a SendMessage to the subagent's conversation.
-export function followUpCommand(bin, sessionId, conversationId, prompt) {
+// followUpCommand sends a SendMessage to the subagent's conversation, under the
+// row's time limit in seconds (0 for none).
+export function followUpCommand(bin, sessionId, conversationId, prompt, limit) {
   if (prompt === '') return fail('the prompt is empty')
-  return { argv: [bin, 'send', conversationId, ...jobFlags(sessionId), '-'], stdin: prompt }
+  return { argv: [bin, 'send', conversationId, ...jobFlags(sessionId, limit), '-'], stdin: prompt }
 }
 
 // isWaitTimeout tells a wait that gave up while the run goes on from a run
@@ -144,7 +148,28 @@ function outcomeOf(run) {
 }
 
 function trailer(run) {
-  return '[msgate run ' + run.run_id + ' · conversation ' + run.conversation_id + ' · ' + outcomeOf(run) + ']'
+  return '[msgate run ' + run.run_id + ' · conversation ' + run.conversation_id + ' · ' + outcomeOf(run) + answeredBy(run) + ']'
+}
+
+const isAttempt = (a) => typeof a === 'object' && a !== null && typeof a.provider === 'string' && typeof a.action === 'string'
+
+// candidateLabel names a candidate as "<provider>/<model>", or its provider
+// alone when it left the model to it.
+function candidateLabel(a) {
+  return typeof a.model === 'string' && a.model !== '' ? a.provider + '/' + a.model : a.provider
+}
+
+// answeredBy is the trailer's part naming the candidate that answered, when a
+// delivered run's chain left its primary, with why the first candidate left
+// was passed over; empty otherwise.
+function answeredBy(run) {
+  if (!DELIVERED_OUTCOMES.includes(run.outcome) || !Array.isArray(run.attempts)) return ''
+  const attempts = run.attempts.filter(isAttempt)
+  const left = attempts.find((a) => a.action === 'fallback' || a.action === 'skip')
+  const answered = attempts.findLast((a) => a.action === 'done')
+  if (left === undefined || answered === undefined) return ''
+  const why = left.action === 'skip' ? 'skipped, ' + left.note : left.class
+  return ' · answered by ' + candidateLabel(answered) + ', fallback from ' + candidateLabel(left) + ': ' + why
 }
 
 function body(output, outputPath) {

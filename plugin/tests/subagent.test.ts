@@ -4,7 +4,8 @@ import { AGENTS, PROFILES, SESSION, agentCall, isShim, msgateAs, ok, startTurn, 
 
 const START = { surface: 'terminal', isInteractive: true, cwd: '/work' } as const
 const HANDOFF_FAILED = 'msgate: the hand-off to the agent failed, so this is not its answer.'
-const JOB_FLAGS = ['--background', '--json', '--source', 'agent', '--session-id', SESSION]
+// Every job of a row runs under the default limit of 45 minutes.
+const JOB_FLAGS = ['--background', '--json', '--source', 'agent', '--session-id', SESSION, '--timeout', '2700']
 // The admission of a row's first turn: the type's own name as the purpose, the
 // settings the type is backed with passed as flags of the profile source.
 const ADMISSION = (purpose: string) => [...JOB_FLAGS.slice(0, 2), '--purpose', purpose, ...JOB_FLAGS.slice(2), '--settings-source', 'profile']

@@ -344,6 +344,13 @@ each candidate and why. The telemetry record takes `provider`, `model` and
 An attempt: `{provider, model, effort, attempt, started_at, duration_ms,
 exit_code, class, action, wait_s?, note?, error_excerpt}`.
 
+The deadline is set once, when the worker starts the call (`Job.deadline`), and
+each attempt runs for what is left of it (`timeLimit`). An agent row's runs get
+their `--timeout` from the mod (`plugin/hooks/limit.js` `rowLimit`): the backed
+type's `timeout`, else `MSGATE_AGENT_TIMEOUT`, else 2700 s, `0` for none; the
+binary itself reads no such variable, so a plain `exec`/`review` keeps no
+default. `--timeout` takes at most 9223372036 s, the longest `time.Duration`.
+
 ## ETA estimate
 
 `agentcli eta --scenario <name> [--cwd <dir>] [--json]` folds the whole

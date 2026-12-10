@@ -475,7 +475,9 @@ Each failed attempt is classified by its provider from the error text:
   attempts 2 to 10. Then the call fails: a transient failure never moves to the
   next candidate. The waits add up to 3,830 seconds, and only `--timeout` bounds
   them: a retry whose wait would end past the deadline is not made, and the
-  attempt says so.
+  attempt says so. A plain `exec` or `review` has no timeout unless it names
+  one; an agent row's runs carry one, 45 minutes by default (see
+  [Rows the engine answers](#rows-the-engine-answers)).
 - **A candidate the health cache holds down is skipped without an attempt:** a
   mark that has not reached its reset, or an entry younger than its time to live
   (see [Provider health](#provider-health)), with reason `quota-exhausted`,
@@ -1084,9 +1086,28 @@ How a backed row behaves:
     the debug log. A row that started its own run ends its turn with the
     hand-off failure, which says to read the run with the `jobs` tool; the run
     goes on to its end and the engine delivers nothing for it.
+- **Time limit.** Every run of a row, the first turn and each follow-up,
+  carries `--timeout`, so it bounds the whole call: every attempt, retry wait
+  and fallback of the type's chain. The limit is the type's `timeout` (see
+  [`backType`](#backtype-type-command-promptmode-model-effort-sandbox-harness-provider-fallback-timeout-purpose-stepped-)),
+  else `MSGATE_AGENT_TIMEOUT`, else 2700 seconds (45 minutes); `0` from
+  either means no limit. A run the limit ends while a provider works is stopped
+  like any `--timeout`: its process group ends, state `timeout`, exit 124. A
+  retry whose next wait would pass the limit is not made: the run ends `failed`
+  with the last attempt's error and the note `the next wait of … would pass the
+  call's timeout`. Under the default, the retry schedule's last wait (1,920 s)
+  never fits, so a transient failure gets at most nine attempts, not ten. A
+  `MSGATE_AGENT_TIMEOUT` that is not a whole number of seconds fails the turn
+  with the hand-off failure naming the variable and its value; it is read at
+  each turn, and only for a type that names no `timeout`.
 - **Answer.** The report is the output cut at 64 KiB, led by how the run ended
   when it did not deliver, and closed by a trailer:
-  `[msgate run <run_id> · conversation <conversation_id> · <outcome>]`. It is
+  `[msgate run <run_id> · conversation <conversation_id> · <outcome>]`. When
+  the run delivered and its [fallback chain](#fallback-across-providers) left
+  the primary, the trailer also names the candidate that answered and why the
+  first one passed over was left, as in
+  `[msgate run r-1 · conversation c-1 · ok · answered by claude/claude-opus-5-5, fallback from codex/gpt-6.2-sol: rate-limit]`
+  (`skipped, <reason>` for a candidate held unavailable). It is
   handed back through Claude Code's `SubagentHandback` in the auto permission
   mode, where only a hand-back reaches Claude, and as the agent's final text in
   the other modes.
@@ -1224,7 +1245,7 @@ Makes a model completion for the caller and records it, so its cost shows in
   that reaches the interface's own body because no hook answered it throws
   `msgate:unserved`.
 
-### `backType({ type, command, promptMode, model?, effort?, sandbox?, harness?, provider?, fallback?, purpose?, stepped? })`
+### `backType({ type, command, promptMode, model?, effort?, sandbox?, harness?, provider?, fallback?, timeout?, purpose?, stepped? })`
 
 Marks the caller's agent type `<caller>:<type>` as backed, so the engine answers
 its rows (see [Rows the engine answers](#rows-the-engine-answers)). It resolves
@@ -1252,6 +1273,13 @@ full type takes the caller's name.
   the conversation's own provider. An entry has no other key, and no value
   holds a `,` or a `=`. A `follow` type takes neither `provider` nor
   `fallback`.
+- `timeout` is an optional whole number of seconds, from 0 to 9223372036: the
+  [time limit](#rows-the-engine-answers) of every run of the type's rows,
+  passed as `--timeout`. `0` means no limit. It wins over
+  `MSGATE_AGENT_TIMEOUT`; left out, the variable applies, else 2700 (45
+  minutes). A plugin that offers its user a setting for it passes `timeout`
+  only when the user set one, so the variable keeps working. A `follow` type
+  takes none. An engine before 1.8.0 drops the field without a word.
 - `purpose` is optional non-empty text: the purpose the type's runs are
   recorded with (`--purpose`), the type's own name when it is left out. It sets
   nothing else, as for any purpose.
@@ -1260,12 +1288,12 @@ full type takes the caller's name.
   followed in one step.
 - Anything else is refused with `msgate:backType:<field>`, naming the field
   (`type`, `command`, `promptMode`, `model`, `effort`, `sandbox`, `harness`,
-  `provider`, `fallback`, `purpose` or `stepped`).
+  `provider`, `fallback`, `timeout`, `purpose` or `stepped`).
 - The backed types live in the engine's session state, keyed by full type, so an
   engine reload keeps them. A later call for the same type replaces its data.
   A plugin calls `backType` at every session start.
 
-### `run({ prompt, conversation_id?, purpose?, provider?, model?, effort?, sandbox?, harness?, cwd?, fallback? })`
+### `run({ prompt, conversation_id?, purpose?, provider?, model?, effort?, sandbox?, harness?, cwd?, fallback?, timeout? })`
 
 Admits a job like the `run` tool and resolves
 `{ conversation_id, run_id, continued }`. As in the tool, `conversation_id` in
@@ -1278,7 +1306,11 @@ applies. `fallback` is a [fallback chain](#fallback-across-providers), shaped
 as in `backType`, for a new conversation only: with a `conversation_id` it is
 refused as `msgate:run:fallback is for a new conversation…`, and a malformed
 one as `msgate:run:fallback must be…`. The `run` tool Claude calls takes no
-`fallback`.
+`fallback`. `timeout` is a positive whole number of seconds passed as
+`--timeout`, on a new conversation or the next turn of one; anything else is
+refused as `msgate:run:timeout must be a positive whole number of seconds`. A
+`run` that names none has no limit: neither `MSGATE_AGENT_TIMEOUT` nor the
+45-minute default of agent rows applies to it.
 
 ### `jobs({ action, run_id? })`
 
@@ -1398,6 +1430,7 @@ msgate prune --older-than 14      # remove finished runs that ended over 14 days
 |---|---|
 | `MSGATE_HOME` | the home directory; else `$XDG_STATE_HOME/msgate`, else `~/.local/state/msgate` |
 | `MSGATE_AGENT_FEEDBACK` | `1` flags the run as `--agent-feedback` does |
+| `MSGATE_AGENT_TIMEOUT` | read by the mod at each turn of an agent row whose type names no `timeout`: the [time limit](#rows-the-engine-answers) of the row's run, a whole number of seconds (`2700` for 45 minutes, the default when unset or empty), `0` for no limit. Any other value, such as `45m` or ` 60`, fails the turn naming the variable. Plain `msgate exec`/`review` and the interface's `run` never read it |
 | `MSGATE_NO_LINK` | `1` stops the plugin from writing the launcher |
 | `MSGATE_NO_PRUNE` | `1` stops the daily automatic prune |
 | `MSGATE_RETENTION_DAYS` | how old a finished run must be to be pruned (default 30) |

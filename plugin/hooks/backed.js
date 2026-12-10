@@ -8,6 +8,7 @@
 // spelled at each call, which is how the engine lists the state a module touches.
 
 import { isChain } from './fallback.js'
+import { isLimit } from './limit.js'
 
 const TYPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/
 // The prompt mode each command reads its prompt in: a review reads a target, a
@@ -47,7 +48,14 @@ function invalidFallback(call) {
   return isChain(call.fallback) && call.command !== 'follow' ? null : 'fallback'
 }
 
-const invalidRouting = (call) => invalidProvider(call) ?? invalidFallback(call)
+// A time limit is in whole seconds, 0 for none; a follow runs nothing of its
+// own, so it takes none.
+function invalidTimeout(call) {
+  if (call.timeout === undefined) return null
+  return isLimit(call.timeout) && call.command !== 'follow' ? null : 'timeout'
+}
+
+const invalidRouting = (call) => invalidProvider(call) ?? invalidFallback(call) ?? invalidTimeout(call)
 
 const invalidPurpose = (call) => (isOptionalText(call.purpose) ? null : 'purpose')
 const invalidStepped = (call) => (call.stepped === undefined || typeof call.stepped === 'boolean' ? null : 'stepped')
@@ -68,7 +76,7 @@ export function backedData(args) {
   const field = invalidField(args)
   if (field !== null) return { field }
   const data = { command: args.command, promptMode: args.promptMode }
-  for (const name of ['model', 'effort', 'sandbox', 'harness', 'provider', 'fallback', 'purpose', 'stepped']) {
+  for (const name of ['model', 'effort', 'sandbox', 'harness', 'provider', 'fallback', 'timeout', 'purpose', 'stepped']) {
     if (args[name] !== undefined) data[name] = args[name]
   }
   return { data }

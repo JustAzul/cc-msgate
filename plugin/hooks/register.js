@@ -69,6 +69,7 @@ import {
   turnPrompt,
   typeNameOf,
 } from './subagent.js'
+import { AGENT_TIMEOUT_ENV, rowLimit } from './limit.js'
 import {
   FULL_REFRESH,
   REFRESH_TIMEOUT_MS,
@@ -1608,9 +1609,26 @@ async function subagentCommand($, bin, turn, rows) {
   const sessionId = await $.session.id()
   const prompt = turnPrompt(rows, startTextOf(turn.agentId, turn.turnId))
   const conversationId = conversationOf(readConversations(await $.store.get(CONVERSATIONS_KEY)), turn.agentId)
-  if (conversationId !== null) return followUpCommand(bin, sessionId, conversationId, prompt)
-  if (hasAnswered(rows)) return { error: LOST_CONVERSATION }
-  return firstTurnCommand(turn.row, bin, sessionId, prompt, await takeEffort($, turn.agentId))
+  if (conversationId === null && hasAnswered(rows)) return { error: LOST_CONVERSATION }
+  const limit = await rowLimitOf($, turn.row.backed)
+  if (limit.error !== undefined) return { error: limit.error }
+  if (conversationId !== null) return followUpCommand(bin, sessionId, conversationId, prompt, limit.seconds)
+  return firstTurnCommand(turn.row, bin, sessionId, prompt, { effort: await takeEffort($, turn.agentId), limit: limit.seconds })
+}
+
+// rowLimitOf is the time limit of a row's run: { seconds }, 0 for none, or
+// { error } for a variable that cannot be used. The variable is read at each
+// turn, so it can change while a session runs, and only when the type names no
+// limit. A variable that cannot be read counts as not set, and that is logged.
+async function rowLimitOf($, backed) {
+  if (backed.timeout !== undefined) return rowLimit(backed.timeout, undefined)
+  let value
+  try {
+    value = await $.env.get('MSGATE_AGENT_TIMEOUT')
+  } catch (error) {
+    await $.ui.log(AGENT_TIMEOUT_ENV + ' could not be read: ' + messageOf(error) + '; it counts as not set', { to: 'debug' })
+  }
+  return rowLimit(undefined, value)
 }
 
 async function recordConversation($, agentId, conversationId) {
