@@ -11,6 +11,7 @@ const (
 	ExitWaitTimeout       = 5   // wait timed out
 	ExitNotResumable      = 6   // conversation not resumable
 	ExitPricesUnavailable = 7   // price list unavailable
+	ExitUnavailable       = 69  // every candidate of a fallback chain skipped as unavailable
 	ExitInternal          = 70  // internal SDK error
 	ExitTimeout           = 124 // provider timeout
 	ExitLost              = 125 // job lost

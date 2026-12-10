@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JustAzul/cc-msgate/internal/runner"
+
 	// Provider adapters register themselves from init().
 	_ "github.com/JustAzul/cc-msgate/internal/provider/claude"
 	_ "github.com/JustAzul/cc-msgate/internal/provider/codex"
@@ -80,31 +82,27 @@ func (c *Context) emitErrorJSON(code int, msg string) {
 	c.Stdout.Write(append(data, '\n'))
 }
 
+// sdkStatuses are the sdk_status values of the SDK exit codes that have one of
+// their own; every other code is an internal error.
+var sdkStatuses = map[int]string{
+	ExitOK:                "ok",
+	ExitUsage:             "usage_error",
+	ExitBusy:              "busy",
+	ExitNotFound:          "not_found",
+	ExitWaitTimeout:       "wait_timeout",
+	ExitNotResumable:      "not_resumable",
+	ExitPricesUnavailable: "prices_unavailable",
+	ExitUnavailable:       runner.SDKStatusUnavailable,
+	ExitTimeout:           "timeout",
+	ExitLost:              "lost",
+	ExitProviderMissing:   "provider_missing",
+	ExitCancelled:         "cancelled",
+}
+
 // sdkStatusFor maps an SDK exit code to its sdk_status value.
 func sdkStatusFor(code int) string {
-	switch code {
-	case ExitOK:
-		return "ok"
-	case ExitUsage:
-		return "usage_error"
-	case ExitBusy:
-		return "busy"
-	case ExitNotFound:
-		return "not_found"
-	case ExitWaitTimeout:
-		return "wait_timeout"
-	case ExitNotResumable:
-		return "not_resumable"
-	case ExitPricesUnavailable:
-		return "prices_unavailable"
-	case ExitTimeout:
-		return "timeout"
-	case ExitLost:
-		return "lost"
-	case ExitProviderMissing:
-		return "provider_missing"
-	case ExitCancelled:
-		return "cancelled"
+	if status, ok := sdkStatuses[code]; ok {
+		return status
 	}
 	return "internal_error"
 }
