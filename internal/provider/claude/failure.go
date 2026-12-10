@@ -44,6 +44,10 @@ var failureMarkers = []struct {
 		"issue with the selected model",
 		"invalid_request_error",
 		"model not found",
+		// Requests Claude Code refuses the same way on every try: a native
+		// option it does not know, a prompt past the model's context.
+		"error: unknown option",
+		"prompt is too long",
 	}},
 }
 

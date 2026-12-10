@@ -36,6 +36,8 @@ func TestClassifyFailure(t *testing.T) {
 		{"unknown model", "There's an issue with the selected model (nope). It may not exist or you may not have access to it.", provider.FailureInvalid},
 		{"invalid request", `{"type":"invalid_request_error","message":"bad"}`, provider.FailureInvalid},
 		{"model not found", "model not found: nope", provider.FailureInvalid},
+		{"an unknown native option", "error: unknown option '--bogus-option'", provider.FailureInvalid},
+		{"a prompt too long for the model", "Prompt is too long", provider.FailureInvalid},
 		{"the limit class wins over a quota mention", "usage limit reached, quota resets later", provider.FailureRateLimit},
 		{"overloaded", `{"type":"overloaded_error","message":"Overloaded"}`, provider.FailureOther},
 		{"server error", "API Error: 500 Internal server error", provider.FailureOther},
