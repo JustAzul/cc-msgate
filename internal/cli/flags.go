@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JustAzul/cc-msgate/internal/provider"
 	"github.com/JustAzul/cc-msgate/internal/settings"
@@ -41,8 +43,13 @@ type turnFlags struct {
 	fallbacks []candidateSpec
 }
 
-// timeoutFlag parses --timeout: a positive whole number of seconds.
+// timeoutFlag parses --timeout: a positive whole number of seconds, no more
+// than a time.Duration holds.
 type timeoutFlag struct{ seconds *int }
+
+// maxTimeoutS is the longest timeout a time.Duration holds; a longer one would
+// wrap to a negative duration, which reads as no limit.
+const maxTimeoutS = math.MaxInt64 / int64(time.Second)
 
 func (f timeoutFlag) String() string { return "" }
 
@@ -50,6 +57,9 @@ func (f timeoutFlag) Set(raw string) error {
 	n, err := strconv.Atoi(raw)
 	if err != nil || n <= 0 {
 		return fmt.Errorf("--timeout needs a positive whole number of seconds, got %q", raw)
+	}
+	if int64(n) > maxTimeoutS {
+		return fmt.Errorf("--timeout takes at most %d seconds, got %q", maxTimeoutS, raw)
 	}
 	*f.seconds = n
 	return nil
