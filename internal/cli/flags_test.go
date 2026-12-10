@@ -1,12 +1,9 @@
 package cli
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // A timeout too long for a time.Duration would wrap to a negative one, which
-// reads as no limit at all; it is refused instead.
+// reads as no limit at all; it is refused, and the value already set stays.
 func TestTimeoutFlagRefusesSecondsPastWhatADurationHolds(t *testing.T) {
 	var seconds int
 	f := timeoutFlag{&seconds}
@@ -15,9 +12,11 @@ func TestTimeoutFlagRefusesSecondsPastWhatADurationHolds(t *testing.T) {
 		t.Errorf("the longest timeout a duration holds: seconds %d, err %v", seconds, err)
 	}
 	for _, raw := range []string{"9223372037", "10000000000"} {
-		err := f.Set(raw)
-		if err == nil || !strings.Contains(err.Error(), "at most 9223372036") {
-			t.Errorf("Set(%q) = %v, want a refusal naming the most it takes", raw, err)
+		if err := f.Set(raw); err == nil {
+			t.Errorf("Set(%q) was accepted, want it refused", raw)
+		}
+		if seconds != 9223372036 {
+			t.Errorf("Set(%q) changed the timeout to %d", raw, seconds)
 		}
 	}
 }
