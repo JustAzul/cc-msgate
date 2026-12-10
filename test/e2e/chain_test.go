@@ -264,6 +264,28 @@ func TestTimeoutIsNeverRetried(t *testing.T) {
 	}
 }
 
+// The timeout bounds the whole call, so an attempt after a retry gets only what
+// the earlier attempt and the wait left of it.
+func TestTimeoutCountsFromTheStartOfTheCallAcrossRetries(t *testing.T) {
+	s := chainSandbox(t).failFirstRuns(1, resetText).set("FAKECODEX_SLEEP_MS", "30000").
+		set("MSGATE_TEST_RETRY_WAIT_DIVISOR", "2")
+
+	r := s.run("exec", "--run-id", "c8", "--timeout", "8", "--fallback", "provider=claude", "q")
+
+	if r.code != 124 {
+		t.Fatalf("exit %d, want 124 (stderr %s)", r.code, r.stderr)
+	}
+	attempts := attemptsOf(t, readJSONFile(t, filepath.Join(s.home, "runs", "c8", "state.json")))
+	if !reflect.DeepEqual(actionsOf(attempts), []any{"retry", "stop"}) || attempts[1]["class"] != "timeout" {
+		t.Fatalf("attempts = %v, want a retry then a stop on the timeout", attempts)
+	}
+	// 8 s less the first attempt and its 2.5 s wait: well under 7 s, where an
+	// attempt timed from its own start would run the whole 8 s.
+	if took, _ := attempts[1]["duration_ms"].(float64); took >= 7000 {
+		t.Errorf("the second attempt ran %v ms, want it cut at the call's deadline", took)
+	}
+}
+
 func TestCallWithNoFallbackRunsOnceAndRecordsNoAttempts(t *testing.T) {
 	s := chainSandbox(t).failFirstRuns(1, resetText)
 
