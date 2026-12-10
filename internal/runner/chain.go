@@ -26,7 +26,7 @@ type Candidate struct {
 // SDK status and exit of a call none of whose candidates could be tried.
 const (
 	SDKStatusUnavailable = "unavailable"
-	exitUnavailable      = 69
+	ExitUnavailable      = 69
 )
 
 // runCandidates runs the call: its one plan when it names no fallback, else
@@ -215,7 +215,7 @@ func (j *Job) clearOutput(path string) {
 // attempt's, or when none was made, a failure that never started a provider.
 func (j *Job) exhausted(st *store.State, last *outcome) outcome {
 	if last == nil {
-		return outcome{state: "failed", label: "error", exitCode: exitUnavailable, sdkStatus: SDKStatusUnavailable, excerpt: chainSummary(st.Attempts, "")}
+		return outcome{state: "failed", label: "error", exitCode: ExitUnavailable, sdkStatus: SDKStatusUnavailable, excerpt: chainSummary(st.Attempts, "")}
 	}
 	return j.withChainExcerpt(st, *last)
 }

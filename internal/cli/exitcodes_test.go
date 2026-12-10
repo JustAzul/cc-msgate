@@ -1,14 +1,18 @@
 package cli
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JustAzul/cc-msgate/internal/runner"
+)
 
 // Exit 69 is the runner's for a call whose every candidate was skipped as
-// unavailable; its sdk_status is the runner's own.
+// unavailable; the CLI lists it with the runner's sdk_status.
 func TestExitUnavailableIsListedWithItsStatus(t *testing.T) {
-	if ExitUnavailable != 69 {
-		t.Errorf("ExitUnavailable = %d, want 69", ExitUnavailable)
+	if runner.ExitUnavailable != 69 {
+		t.Errorf("runner.ExitUnavailable = %d, want 69", runner.ExitUnavailable)
 	}
-	if got := sdkStatusFor(ExitUnavailable); got != "unavailable" {
-		t.Errorf("sdkStatusFor(69) = %q, want %q", got, "unavailable")
+	if got := sdkStatusFor(runner.ExitUnavailable); got != runner.SDKStatusUnavailable {
+		t.Errorf("sdkStatusFor(69) = %q, want %q", got, runner.SDKStatusUnavailable)
 	}
 }
